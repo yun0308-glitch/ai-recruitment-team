@@ -1,0 +1,23 @@
+# 核心流程
+langgraph>=1.3,<2
+langgraph-checkpoint-sqlite>=3.2,<4
+pydantic>=2.14,<3
+python-dotenv>=1.0
+numpy>=2
+pymupdf>=2.2,<3
+# LLM（Claude 走官方 SDK；其他供應商走 LangChain）
+anthropic>=2.22,<3
+langchain>=1.7,<2
+langchain-openai>=1.8,<2
+langchain-google-genai>=4.6,<5
+# 協定層
+mcp>=2.3,<3
+a2a-sdk[http-server]>=1.4,<2
+uvicorn>=0.58
+# 介面與測試
+streamlit>=1.68
+plotly>=7.2
+pytest>=9
+# 選用：面試錄音轉文字（不安裝則使用文字逐字稿）
+# faster-whisper
+# pyannote.audio

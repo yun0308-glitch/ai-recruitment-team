@@ -1,0 +1,311 @@
+{
+  "note": "標註由開發者撰寫，僅供雛形驗證；正式評估應由人資與技術人員重新標註。mentioned_skills 指履歷中有佐證（含部分佐證）的技能。",
+  "jd": {
+    "title": "資深後端工程師",
+    "summary": "我們是金融科技公司，想找一位資深後端工程師，負責交易系統的 API 開發",
+    "required_skills": [
+      {
+        "name": "REST API",
+        "source_quote": "我們是金融科技公司，想找一位資深後端工程師，負責交易系統的 API 開發"
+      },
+      {
+        "name": "Python",
+        "source_quote": "需要熟悉 Python、SQL 和 Docker，並具備跨部門溝通能力"
+      },
+      {
+        "name": "SQL",
+        "source_quote": "需要熟悉 Python、SQL 和 Docker，並具備跨部門溝通能力"
+      },
+      {
+        "name": "Docker",
+        "source_quote": "需要熟悉 Python、SQL 和 Docker，並具備跨部門溝通能力"
+      },
+      {
+        "name": "溝通協作",
+        "source_quote": "需要熟悉 Python、SQL 和 Docker，並具備跨部門溝通能力"
+      }
+    ],
+    "preferred_skills": [
+      {
+        "name": "Kubernetes",
+        "source_quote": "會 Kubernetes、AWS 或有金融業經驗加分"
+      },
+      {
+        "name": "AWS",
+        "source_quote": "會 Kubernetes、AWS 或有金融業經驗加分"
+      },
+      {
+        "name": "金融領域知識",
+        "source_quote": "會 Kubernetes、AWS 或有金融業經驗加分"
+      }
+    ],
+    "min_years": 4.0,
+    "competencies": [
+      {
+        "id": "K1",
+        "name": "後端系統開發",
+        "description": "設計、開發並維護穩定的後端服務與 API",
+        "weight": 0.23,
+        "rubric": [
+          {
+            "score": 1,
+            "description": "無法說明相關經驗或做法"
+          },
+          {
+            "score": 2,
+            "description": "只能概略描述經驗，說不清楚自己負責的內容或做法"
+          },
+          {
+            "score": 3,
+            "description": "能說明自己負責的內容與做法"
+          },
+          {
+            "score": 4,
+            "description": "除自己負責的內容與做法外，還能說明取捨、具體成果、量化影響其中一至兩項"
+          },
+          {
+            "score": 5,
+            "description": "能說明取捨、具體成果與量化影響"
+          }
+        ]
+      },
+      {
+        "id": "K2",
+        "name": "資料庫設計與效能",
+        "description": "設計資料模型並改善查詢效能",
+        "weight": 0.22,
+        "rubric": [
+          {
+            "score": 1,
+            "description": "無法說明相關經驗或做法"
+          },
+          {
+            "score": 2,
+            "description": "只能概略描述經驗，說不清楚自己負責的內容或做法"
+          },
+          {
+            "score": 3,
+            "description": "能說明自己負責的內容與做法"
+          },
+          {
+            "score": 4,
+            "description": "除自己負責的內容與做法外，還能說明取捨、具體成果、量化影響其中一至兩項"
+          },
+          {
+            "score": 5,
+            "description": "能說明取捨、具體成果與量化影響"
+          }
+        ]
+      },
+      {
+        "id": "K3",
+        "name": "雲端部署與維運",
+        "description": "將服務容器化、自動化部署並處理線上事故",
+        "weight": 0.22,
+        "rubric": [
+          {
+            "score": 1,
+            "description": "無法說明相關經驗或做法"
+          },
+          {
+            "score": 2,
+            "description": "只能概略描述經驗，說不清楚自己負責的內容或做法"
+          },
+          {
+            "score": 3,
+            "description": "能說明自己負責的內容與做法"
+          },
+          {
+            "score": 4,
+            "description": "除自己負責的內容與做法外，還能說明取捨、具體成果、量化影響其中一至兩項"
+          },
+          {
+            "score": 5,
+            "description": "能說明取捨、具體成果與量化影響"
+          }
+        ]
+      },
+      {
+        "id": "K4",
+        "name": "金融業務理解",
+        "description": "理解金融業務流程、風險與法遵要求",
+        "weight": 0.11,
+        "rubric": [
+          {
+            "score": 1,
+            "description": "無法說明相關經驗或做法"
+          },
+          {
+            "score": 2,
+            "description": "只能概略描述經驗，說不清楚自己負責的內容或做法"
+          },
+          {
+            "score": 3,
+            "description": "能說明自己負責的內容與做法"
+          },
+          {
+            "score": 4,
+            "description": "除自己負責的內容與做法外，還能說明取捨、具體成果、量化影響其中一至兩項"
+          },
+          {
+            "score": 5,
+            "description": "能說明取捨、具體成果與量化影響"
+          }
+        ]
+      },
+      {
+        "id": "K5",
+        "name": "跨部門溝通協作",
+        "description": "與不同職能的夥伴釐清需求並推動事情完成",
+        "weight": 0.22,
+        "rubric": [
+          {
+            "score": 1,
+            "description": "無法說明相關經驗或做法"
+          },
+          {
+            "score": 2,
+            "description": "只能概略描述經驗，說不清楚自己負責的內容或做法"
+          },
+          {
+            "score": 3,
+            "description": "能說明自己負責的內容與做法"
+          },
+          {
+            "score": 4,
+            "description": "除自己負責的內容與做法外，還能說明取捨、具體成果、量化影響其中一至兩項"
+          },
+          {
+            "score": 5,
+            "description": "能說明取捨、具體成果與量化影響"
+          }
+        ]
+      }
+    ],
+    "clarification_questions": [],
+    "warnings": [
+      "已排除可能違反就業歧視規定的條件（年齡）：希望 35 歲以下"
+    ]
+  },
+  "screening": [
+    {
+      "id": "dev-1",
+      "split": "dev",
+      "resume": "工作經歷\n後端工程師（2020 - 2026）\n- 以 Python 與 FastAPI 建置會員服務，每秒處理 800 次請求\n- 使用 PostgreSQL 設計資料表與索引\n- 服務以 Docker 打包並部署於 AWS ECS\n- 每週與產品、客服跨部門協作排定需求",
+      "mentioned_skills": [
+        "Python",
+        "SQL",
+        "Docker",
+        "AWS",
+        "溝通協作",
+        "REST API"
+      ],
+      "note": "會員服務處理請求，視為 API 經驗"
+    },
+    {
+      "id": "dev-2",
+      "split": "dev",
+      "resume": "工作經歷\n前端工程師（2022 - 2026）\n- 使用 JavaScript 與 React 開發購物網站\n- 串接後端 RESTful API 並處理錯誤狀態\n- 與設計師溝通介面規格",
+      "mentioned_skills": [
+        "REST API",
+        "溝通協作"
+      ],
+      "note": "JavaScript 不可誤判為 Java"
+    },
+    {
+      "id": "dev-3",
+      "split": "dev",
+      "resume": "Experience\nBackend Engineer (2019 - 2026)\n- Built RESTful services in Python for a banking client\n- Tuned MySQL queries, cutting report time by 60%\n- Ran workloads on k8s clusters in AWS",
+      "mentioned_skills": [
+        "REST API",
+        "Python",
+        "SQL",
+        "Kubernetes",
+        "AWS",
+        "金融領域知識"
+      ],
+      "note": "英文履歷，banking 屬金融領域"
+    },
+    {
+      "id": "holdout-1",
+      "split": "holdout",
+      "resume": "工作經歷\n資料工程師（2018 - 2026）\n- 以 Django 開發內部資料查詢平台，供 40 位分析師使用\n- 維護 MSSQL 資料倉儲與每日排程\n- 在證券公司負責交割報表系統",
+      "mentioned_skills": [
+        "Python",
+        "SQL",
+        "金融領域知識"
+      ],
+      "note": "Django 隱含 Python"
+    },
+    {
+      "id": "holdout-2",
+      "split": "holdout",
+      "resume": "工作經歷\n系統工程師（2021 - 2026）\n- 管理 30 台 Linux 主機與備份排程\n- 撰寫 Shell 腳本自動化日常維運\n- 目前尚無容器化相關經驗，正在自學\n- 協調廠商與內部單位完成機房搬遷",
+      "mentioned_skills": [
+        "溝通協作"
+      ],
+      "note": "明確說沒有容器化經驗，不可判為 Docker"
+    },
+    {
+      "id": "holdout-3",
+      "split": "holdout",
+      "resume": "工作經歷\n軟體工程師（2020 - 2026）\n- 開發微服務並將映像檔部署到 K8s，以 Helm 管理版本\n- 撰寫 Python 腳本串接第三方支付金流\n- 設計對外開放介面供 12 家合作夥伴串接",
+      "mentioned_skills": [
+        "Kubernetes",
+        "Docker",
+        "Python",
+        "金融領域知識",
+        "REST API"
+      ],
+      "note": "映像檔、對外介面需語意理解"
+    },
+    {
+      "id": "holdout-4",
+      "split": "holdout",
+      "resume": "自我介紹\n剛轉職的工程師，完成半年程式課程。\n課程專案\n- 用 Flask 製作待辦清單網站，資料存於 SQLite\n- 小組四人分工，擔任組長主持每週會議",
+      "mentioned_skills": [
+        "Python",
+        "SQL",
+        "溝通協作"
+      ],
+      "note": "資訊稀少的履歷"
+    }
+  ],
+  "alignment": {
+    "C01": {
+      "T4": "K1",
+      "T6": "K1",
+      "T8": "K2",
+      "T10": "K3",
+      "T12": "K4",
+      "T14": "K5"
+    },
+    "C02": {
+      "T4": "K1",
+      "T6": "K2",
+      "T8": "K3",
+      "T10": "K5"
+    }
+  },
+  "unasked": {
+    "C02": [
+      "K4"
+    ]
+  },
+  "expert_scores": {
+    "C01": {
+      "K1": null,
+      "K2": null,
+      "K3": null,
+      "K4": null,
+      "K5": null
+    },
+    "C02": {
+      "K1": null,
+      "K2": null,
+      "K3": null,
+      "K4": null,
+      "K5": null
+    }
+  }
+}

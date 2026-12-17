@@ -60,7 +60,7 @@ flowchart TD
 | 2 控制 | Coordinator 檢查與重試、人工關卡、斷點恢復 | `coordinator.py`、`gates.py`、`state.py` |
 | 3 記憶 | 歷史 JD／題庫向量檢索、人工修正紀錄、雜湊鏈稽核 | `tools/store.py` |
 | 4 協定 | MCP（Agent → 工具）、A2A（Agent ↔ Agent） | `mcp_servers/`、`a2a_layer/` |
-| 5 介面與驗證 | Streamlit、評估實驗、自動化測試 | `app.py`、`evaluation/`、`tests/` |
+| 5 介面與驗證 | Streamlit、評估實驗、自動化測試 | `app.py`、`ui/`、`evaluation/`、`tests/` |
 
 `gateway.py`（工具）與 `dispatch.py`（Agent）是兩個切換點，換後端時 Agent 與流程圖都不用改。
 

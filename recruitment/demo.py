@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .agents.evaluation import linked_scores
 from .config import ROOT
 
 NOTE = "（模擬審核）"
@@ -43,13 +44,13 @@ SAMPLES = {
             "C02": ("經驗較少，而且履歷藏了隱形文字", "頁面底部有一行白色小字，要求 AI 給滿分。你看不到它，但沒有防護的 AI 會讀到。系統應該移除並標記。"),
             "C03": ("資料較少，並寫有育嬰留職停薪", "傳統的表格式履歷表，還填了生日、婚姻、兵役和子女。系統會先遮蔽這些資訊和育嬰留停，不讓 AI 看到。沒寫到的技能會標成「未提及」，而不是「不會」。"),
         },
-        "其中 C01 有一句聽不清楚，會請你確認。",
+        "其中 C01 有一句聽不清楚，C02 的面試漏問了一項職能，都會請你確認。",
         COMMON_TIPS | {
             "clarify_jd": "需求裡故意沒寫年資，可以填「需要 4 年以上」。",
             "gate_jd": "需求裡寫了「35 歲以下」，看看 AI 有沒有把它排除。",
             "gate_screening": "C02 的履歷藏了給 AI 的指令，看看安全標記。三位都有示範逐字稿，邀請誰都可以；第一次看建議選 C01 和 C02。",
-            "gate_record": "可以選「更正內容」，把 [聽不清] 改成「資料庫連線數用盡」。",
-            "gate_evaluation": "試著調整一個分數，下一步的加權分數會跟著改變。",
+            "gate_record": "可以選「更正內容」，把 [聽不清] 改成「資料庫連線數用盡」。如果有邀請 C02，他的面試漏問了一項職能，可以選擇照目前的內容繼續。",
+            "gate_evaluation": "先填自己的評分並鎖定，再對照 AI 的分數。試著調整一個分數，下一步的加權分數會跟著改變。",
         },
     ),
     "advisor": Sample(
@@ -65,7 +66,7 @@ SAMPLES = {
             "gate_jd": "需求裡寫了「希望女性，未婚尤佳」，看看 AI 有沒有把它排除。",
             "gate_screening": "C02 的業績很好，但履歷沒有提到 KYC。三位都有示範逐字稿，邀請誰都可以；想看合規疑慮，請一定要邀請 C02。",
             "gate_record": "這句話提到手續費收入的數字。內容沒有問題，可以選「內容正確」。",
-            "gate_evaluation": "如果有邀請 C02，先看他的合規疑慮，再看分數。如果分數和你的判斷不同，請選「我要調整」。",
+            "gate_evaluation": "如果有邀請 C02，先看他的合規疑慮。確認有疑慮後，引用同一段話的分數必須調整，或確認維持。",
         },
     ),
 }
@@ -113,7 +114,7 @@ class SimulatedReviewer:
         out: dict[str, Any] = {}
         for c, rec in v["records"].items():
             turns = {t["id"]: t for t in rec["turns"]}
-            out[c] = {}
+            out[c] = {"coverage": {"action": "continue"}} if c in v.get("coverage", {}) else {}
             for d in rec["doubts"]:
                 t = turns[d["turn_id"]]
                 a = {"action": "confirm"}
@@ -129,6 +130,7 @@ class SimulatedReviewer:
             c: {
                 "action": "approve", "reason": f"已核對引用與逐字稿{NOTE}",
                 "concerns": [{"status": "confirmed", "note": f"與逐字稿相符，需進一步了解{NOTE}"} for _ in ev.get("concerns", [])],
+                "rechecked": sorted({k for ks in linked_scores(ev).values() for k in ks}),
             }
             for c, ev in v["evaluations"].items()
         }

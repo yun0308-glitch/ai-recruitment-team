@@ -10,7 +10,8 @@ from typing import Any, Callable
 
 from langgraph.types import interrupt
 
-from .coordinator import JD, Coordinator, active, interviewees
+from .agents.evaluation import linked_scores
+from .coordinator import JD, Coordinator, active, coverage, interviewees
 
 Response = dict[str, Any]
 MIN_REASON = 2
@@ -31,19 +32,31 @@ class Gates:
     def __init__(self, coordinator: Coordinator):
         self.co = coordinator
 
-    def ask(self, gate: str, role: str, view: dict[str, Any], check: Callable[[Response], list[str]]) -> Response:
+    def ask(self, gate: str, role: str, view: dict[str, Any], check: Callable[[Response], list[str]]) -> tuple[Response, str]:
+        """回傳 (人工決定, 覆核者代號)。代號由介面附在 _reviewer，不屬於決定本身。"""
         errors: list[str] = []
         while True:
             resp = interrupt({"gate": gate, "role": role, "view": view, "errors": errors})
+            who = ""
+            if isinstance(resp, dict):
+                who = str(resp.get("_reviewer") or "").strip()[:40]
+                resp = {k: v for k, v in resp.items() if k != "_reviewer"}
             errors = check(resp)
             if not errors:
-                return resp
+                return resp, who
 
-    def record(self, state: dict[str, Any], gate: str, role: str, resp: Response) -> dict[str, Any]:
+    def record(self, state: dict[str, Any], gate: str, role: str, resp: Response, who: str = "") -> dict[str, Any]:
+        """稽核日誌記下是哪一位覆核者做的決定，事後才查得到人。"""
+        actor = f"{role}（{who}）" if who else role
         self.co.tool(
-            "write_audit", case_id=state["case_id"], actor=role, event="human_decision", unit=gate, payload=resp
+            "write_audit", case_id=state["case_id"], actor=actor, event="human_decision", unit=gate, payload=resp
         )
-        return {"decisions": [{"gate": gate, "role": role, "response": resp}]}
+        return {"decisions": [{"gate": gate, "role": role, "reviewer": who, "response": resp}]}
+
+    def _context(self, state: dict[str, Any]) -> str:
+        """修正紀錄附上職缺，之後只提供給相近的職缺參考。"""
+        jd = state["artifacts"].get(JD) or {}
+        return f"{jd.get('title', '')} {jd.get('summary', '')}".strip()
 
     def _pending(self, state: dict[str, Any], kind: str) -> list[str]:
         return [c for c in interviewees(state) if f"{kind}:{c}" not in state.get("approved", {})]
@@ -65,10 +78,10 @@ class Gates:
                 return [f"需要回答 {len(questions)} 個問題"]
             return [f"第 {i} 題尚未回答" for i, a in enumerate(answers, 1) if not str(a).strip()]
 
-        r = self.ask("clarify_jd", "HR", {"questions": questions}, check)
+        r, who = self.ask("clarify_jd", "HR", {"questions": questions}, check)
         rnd = len({c["round"] for c in state.get("clarifications", [])}) + 1
         return {
-            **self.record(state, "clarify_jd", "HR", r),
+            **self.record(state, "clarify_jd", "HR", r, who),
             "clarifications": [
                 {"round": rnd, "question": q, "answer": str(a).strip()} for q, a in zip(questions, r["answers"])
             ],
@@ -89,14 +102,17 @@ class Gates:
                 errors += v["errors"] or self.co.check_jd(v["data"], state, human_edited=True)
             return errors
 
-        r = self.ask("gate_jd", "HR", {"jd": draft}, check)
-        up = {**self.record(state, "gate_jd", "HR", r), "artifacts": {}, "feedback": {}, "attempts": {}}
+        r, who = self.ask("gate_jd", "HR", {"jd": draft}, check)
+        up = {**self.record(state, "gate_jd", "HR", r, who), "artifacts": {}, "feedback": {}, "attempts": {}}
         if r["action"] == "reject":
             self._redo(up, JD, r["reason"])
             return up
         final = {**(r["jd"] if r["action"] == "edit" else draft), "clarification_questions": []}
         if r["action"] == "edit":
-            self.co.tool("save_correction", kind="jd", before=draft, after=final, reason=r["reason"])
+            self.co.tool(
+                "save_correction", kind="jd", before=draft, after=final, reason=r["reason"],
+                context=f"{final['title']} {final['summary']}",
+            )
         skills = "、".join(s["name"] for s in final["required_skills"])
         self.co.tool("save_knowledge", kind="jd", text=f"{final['title']} {final['summary']} {skills}", data=final)
         up["artifacts"][JD] = final
@@ -118,16 +134,16 @@ class Gates:
             return errors
 
         view = {"reports": {c: state["artifacts"][f"screening:{c}"] for c in people}}
-        r = self.ask("gate_screening", "HR", view, check)
+        r, who = self.ask("gate_screening", "HR", view, check)
         for c in people:  # 人工判斷與適配度明顯不同時，保留為後續參考案例
             fit = state["artifacts"][f"screening:{c}"]["fit_score"]
             if fit is not None and r[c]["interview"] != (fit >= 50):
                 self.co.tool(
                     "save_correction", kind="screening", before={"fit_score": fit},
-                    after={"interview": r[c]["interview"]}, reason=r[c]["reason"],
+                    after={"interview": r[c]["interview"]}, reason=r[c]["reason"], context=self._context(state),
                 )
         return {
-            **self.record(state, "gate_screening", "HR", r),
+            **self.record(state, "gate_screening", "HR", r, who),
             "selected": [c for c in people if r[c]["interview"]],
             "approved": {"screening": True},
         }
@@ -149,8 +165,8 @@ class Gates:
                     errors += [f"{c}：{e}" for e in bad]
             return errors
 
-        r = self.ask("gate_plan", "面試官", {"plans": {c: state["artifacts"][f"plan:{c}"] for c in people}}, check)
-        up = {**self.record(state, "gate_plan", "面試官", r), "artifacts": {}, "feedback": {}, "attempts": {}, "approved": {}}
+        r, who = self.ask("gate_plan", "面試官", {"plans": {c: state["artifacts"][f"plan:{c}"] for c in people}}, check)
+        up = {**self.record(state, "gate_plan", "面試官", r, who), "artifacts": {}, "feedback": {}, "attempts": {}, "approved": {}}
         for c in people:
             unit = f"plan:{c}"
             if r[c]["action"] == "reject":
@@ -158,7 +174,10 @@ class Gates:
                 continue
             plan = state["artifacts"][unit]
             if r[c]["action"] == "edit":
-                self.co.tool("save_correction", kind="plan", before=plan, after=r[c]["plan"], reason=r[c]["reason"])
+                self.co.tool(
+                    "save_correction", kind="plan", before=plan, after=r[c]["plan"], reason=r[c]["reason"],
+                    context=self._context(state),
+                )
                 plan = up["artifacts"][unit] = {**r[c]["plan"], "candidate_id": c}
             names = {k["id"]: k["name"] for k in state["artifacts"][JD]["competencies"]}
             for q in plan["questions"]:
@@ -187,7 +206,7 @@ class Gates:
             return errors
 
         view = {"plans": {c: state["artifacts"][f"plan:{c}"] for c in people}}
-        r = self.ask("interview", "面試官", view, check)
+        r, who = self.ask("interview", "面試官", view, check)
         # 稽核只記是否同意與長度，不保存未去識別化的原始逐字稿
         safe = {
             c: {"withdraw": True, "reason": r[c]["reason"]}
@@ -196,29 +215,42 @@ class Gates:
             for c in people
         }
         return {
-            **self.record(state, "interview", "面試官", safe),
+            **self.record(state, "interview", "面試官", safe, who),
             "interviews": {
-                c: {k: r[c].get(k) for k in ("consent", "transcript", "audio_path")}
+                c: {**{k: r[c].get(k) for k in ("consent", "transcript", "audio_path")}, "interviewers": list(r[c].get("interviewers") or [])}
                 for c in people
                 if not r[c].get("withdraw")
             },
             "withdrawn": {c: r[c]["reason"] for c in people if r[c].get("withdraw")},
         }
 
-    # ── 關卡 4：轉錄疑慮 ────────────────────────────────────────────────
+    # ── 關卡 4：轉錄疑慮與沒問到的職能 ───────────────────────────────────
     def gate_record(self, state: dict[str, Any]) -> dict[str, Any]:
         people = self._pending(state, "record")
         records = {c: state["artifacts"][f"record:{c}"] for c in people}
         doubtful = {c: sorted({d["turn_id"] for d in rec["doubts"]}) for c, rec in records.items() if rec["doubts"]}
-        done = {f"record:{c}": True for c in people}
-        if not doubtful:  # 沒有疑慮就不打擾面試官
-            return {"approved": done}
+        covered = {c: coverage(state, c) for c in people}
+        gaps = {c: v for c, v in covered.items() if v["uncovered"]}
+        need = [c for c in people if c in doubtful or c in gaps]
+        if not need:  # 沒有疑慮、每項職能也都問到了，就不打擾面試官
+            return {"approved": {f"record:{c}": True for c in people}}
+
+        def adding(resp: Response, c: str) -> bool:
+            return c in gaps and (resp[c].get("coverage") or {}).get("action") == "add"
 
         def check(r: Response) -> list[str]:
-            errors = _per_person(r, list(doubtful))
-            for c, ids in doubtful.items() if not errors else []:
+            errors = _per_person(r, need)
+            for c in need if not errors else []:
+                if c in gaps:
+                    plan = r[c].get("coverage") or {}
+                    if plan.get("action") not in ("continue", "add"):
+                        errors.append(f"{c}：有職能沒有問到，請選擇補上面試內容，或照目前的內容繼續")
+                    elif plan["action"] == "add" and not str(plan.get("transcript") or "").strip():
+                        errors.append(f"{c}：請貼上補問的逐字稿")
+                if adding(r, c):  # 紀錄會重新整理，現在的疑慮不必處理
+                    continue
                 turns = {t["id"]: t for t in records[c]["turns"]}
-                for t in ids:
+                for t in doubtful.get(c, []):
                     a = r[c].get(t) or {}
                     if a.get("action") not in ("confirm", "correct", "unusable"):
                         errors.append(f"{c} {t}：請選擇 confirm、correct 或 unusable")
@@ -229,21 +261,43 @@ class Gates:
                             errors.append(f"{c} {t}：請指定發言者")
             return errors
 
-        r = self.ask("gate_record", "面試官", {"records": {c: records[c] for c in doubtful}}, check)
-        up = {**self.record(state, "gate_record", "面試官", r), "approved": done, "artifacts": {}}
-        for c, ids in doubtful.items():
+        view = {"records": {c: records[c] for c in need}, "coverage": gaps}
+        r, who = self.ask("gate_record", "面試官", view, check)
+        # 補問的逐字稿尚未去識別化，稽核只記長度
+        safe = {
+            c: {**r[c], "coverage": {"action": "add", "chars": len(r[c]["coverage"]["transcript"])}} if adding(r, c) else r[c]
+            for c in need
+        }
+        up = {
+            **self.record(state, "gate_record", "面試官", safe, who),
+            "approved": {f"record:{c}": True for c in people if not adding(r, c)},
+            "artifacts": {}, "attempts": {}, "interviews": {},
+        }
+        for c in need:
+            if adding(r, c):  # 把補問接在原本的內容後面，請 Recorder 重新整理
+                old = state["interviews"][c]
+                more = "\n".join(x for x in (old.get("supplement"), r[c]["coverage"]["transcript"].strip()) if x)
+                up["interviews"][c] = {**old, "supplement": more}
+                up["artifacts"][f"record:{c}"] = up["attempts"][f"record:{c}"] = None
+                continue
+            ids = doubtful.get(c, [])
+            if not ids:
+                continue
             rec = deepcopy(records[c])
+            flagged = {f["turn_id"]: f["answer_turn_ids"] for f in rec.get("flagged_questions", [])}
             for t in rec["turns"]:
                 if t["id"] not in ids:
                     continue
                 a = r[c][t["id"]]
                 if a["action"] == "unusable":
-                    rec["unusable_turn_ids"].append(t["id"])
+                    # 不採用與職務無關的提問時，候選人對它的回答也不列入評分
+                    rec["unusable_turn_ids"] += [x for x in (t["id"], *flagged.get(t["id"], [])) if x not in rec["unusable_turn_ids"]]
                     continue
                 t["speaker"] = a.get("speaker") or t["speaker"]
                 if a["action"] == "correct":
                     self.co.tool(
-                        "save_correction", kind="record", before=t["text"], after=a["text"], reason="人工校正逐字稿"
+                        "save_correction", kind="record", before=t["text"], after=a["text"], reason="人工校正逐字稿",
+                        context=self._context(state),
                     )
                     t["text"] = a["text"].strip()
                 t["confidence"] = 1.0
@@ -255,7 +309,17 @@ class Gates:
         people = self._pending(state, "evaluation")
         jd = state["artifacts"][JD]
         comps = {c["id"] for c in jd["competencies"]}
+        names = {c["id"]: c["name"] for c in jd["competencies"]}
         evs = {c: state["artifacts"][f"evaluation:{c}"] for c in people}
+
+        def recheck(ev: dict[str, Any], handled: list[dict[str, Any]]) -> dict[str, list[str]]:
+            """疑慮被確認後，引用同一段話的分數必須重新看過，不能讓有疑慮的話照樣加分。回傳 {職能: [發言編號]}。"""
+            out: dict[str, list[str]] = {}
+            for i, ks in linked_scores(ev).items():
+                if handled[i].get("status") == "confirmed":
+                    for k in ks:
+                        out.setdefault(k, []).append(ev["concerns"][i]["turn_id"])
+            return out
 
         def check(r: Response) -> list[str]:
             errors = _per_person(r, people)
@@ -274,6 +338,13 @@ class Gates:
                         errors.append(f"{c}：每一項合規疑慮都要選擇處理結果")
                     for i, h in enumerate(given, 1):
                         errors += _reason({"reason": h.get("note")}, f"{c} 合規疑慮 {i}")
+                    if len(given) == len(found):
+                        changed = {a.get("competency_id") for a in r[c].get("adjustments") or []} if r[c]["action"] == "adjust" else set()
+                        left = set(recheck(evs[c], given)) - changed - set(r[c].get("rechecked") or [])
+                        errors += [
+                            f"{c}：「{names[k]}」的分數引用了已確認有疑慮的那段話，請調整分數，或確認已重新檢查"
+                            for k in sorted(left)
+                        ]
                 if r[c]["action"] == "adjust":
                     if not r[c].get("adjustments"):
                         errors.append(f"{c}：請至少調整一項分數")
@@ -288,13 +359,13 @@ class Gates:
             "records": {c: state["artifacts"][f"record:{c}"] for c in people},
             "radar": {c: self.co.tool("build_radar", jd=jd, evaluation=evs[c]) for c in people},
         }
-        r = self.ask("gate_evaluation", "HR／面試官", view, check)
+        r, who = self.ask("gate_evaluation", "HR／面試官", view, check)
         # 面試官先獨立評分時，一併記下當時的 AI 分數，之後才能比較兩者差距
         r = {
             c: {**r[c], "ai_scores": {s["competency_id"]: s["score"] for s in evs[c]["scores"]}} if r[c].get("own_scores") else r[c]
             for c in people
         }
-        up = {**self.record(state, "gate_evaluation", "HR／面試官", r), "artifacts": {}, "feedback": {}, "attempts": {}, "approved": {}}
+        up = {**self.record(state, "gate_evaluation", "HR／面試官", r, who), "artifacts": {}, "feedback": {}, "attempts": {}, "approved": {}}
         for c in people:
             unit = f"evaluation:{c}"
             if r[c]["action"] == "reject":
@@ -303,13 +374,18 @@ class Gates:
             ev = deepcopy(evs[c])
             for found, h in zip(ev.get("concerns", []), r[c].get("concerns") or []):
                 found |= {"status": h["status"], "note": h["note"].strip()}
+            kept = set(r[c].get("rechecked") or [])
+            for k, turns in recheck(ev, ev.get("concerns", [])).items():
+                s = next(x for x in ev["scores"] if x["competency_id"] == k)
+                note = f"證據含人工確認的合規疑慮（{'、'.join(dict.fromkeys(turns))}）" + ("，覆核者已重新確認此分數" if k in kept else "")
+                s["uncertainty"] = "；".join(x for x in (s["uncertainty"], note) if x)
             if r[c]["action"] == "adjust":
                 for a in r[c]["adjustments"]:
                     s = next(x for x in ev["scores"] if x["competency_id"] == a["competency_id"])
                     self.co.tool(
                         "save_correction", kind="evaluation", reason=a["reason"],
                         before={"evidence": [e["quote"] for e in s["evidence"]], "score": s["score"]},
-                        after={"score": a["score"]},
+                        after={"score": a["score"]}, context=self._context(state),
                     )
                     note = f"人工覆核調整（{s['score']} → {a['score']}）：{a['reason']}"
                     s["uncertainty"] = "；".join(x for x in (s["uncertainty"], note) if x)
@@ -338,8 +414,8 @@ class Gates:
             "report": state["artifacts"]["final:case"],
             "evaluations": evs,
         }
-        r = self.ask("gate_final", "HR", view, check)
-        return {**self.record(state, "gate_final", "HR", r), "approved": {"final:case": True}}
+        r, who = self.ask("gate_final", "HR", view, check)
+        return {**self.record(state, "gate_final", "HR", r, who), "approved": {"final:case": True}}
 
     # ── 例外轉交 ───────────────────────────────────────────────────────
     def escalation(self, state: dict[str, Any]) -> dict[str, Any]:
@@ -358,9 +434,9 @@ class Gates:
             return errors
 
         view = {u: {k: i[k] for k in ("issues", "attempts", "draft")} for u, i in issues.items()}
-        r = self.ask("escalation", "HR", view, check)
+        r, who = self.ask("escalation", "HR", view, check)
         up: dict[str, Any] = {
-            **self.record(state, "escalation", "HR", r),
+            **self.record(state, "escalation", "HR", r, who),
             "open_issues": {u: None for u in issues},
             "artifacts": {}, "contexts": {}, "feedback": {}, "attempts": {}, "withdrawn": {}, "interviews": {},
         }

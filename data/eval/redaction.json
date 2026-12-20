@@ -1,0 +1,77 @@
+{
+  "note": "個資遮蔽的獨立測試題。hide 是遮蔽後不應該還看得到的字串，keep 是與工作有關、不應被遮掉的字串。全部是虛構資料。",
+  "cases": [
+    {
+      "id": "R01", "note": "標準的條列式履歷",
+      "text": "姓名：陳冠宇\n性別：男\n生日：1994/03/12\n電話：0912-345-678\nEmail：guanyu.chen@example.com\n學歷：國立虛構大學 資訊工程學系\n\n工作經歷\n虛構支付股份有限公司 後端工程師 2018 - 2024\n- 以 Python 與 PostgreSQL 開發對帳系統，每日處理 30 萬筆交易",
+      "hide": ["陳冠宇", "1994/03/12", "0912-345-678", "guanyu.chen@example.com", "國立虛構大學"],
+      "keep": ["Python", "PostgreSQL", "30 萬筆交易", "後端工程師"]
+    },
+    {
+      "id": "R02", "note": "自傳寫在段落裡，沒有欄位標題",
+      "text": "王思涵\n\n我今年 31 歲，來自高雄市人，畢業於虛構科技大學財務金融系。畢業後在虛構銀行擔任理財專員五年，負責 150 位客戶的資產配置。我已婚，育有一子，先生在科技業工作。",
+      "hide": ["王思涵", "31 歲", "高雄市", "虛構科技大學", "已婚", "育有一子", "先生在科技業"],
+      "keep": ["理財專員五年", "150 位客戶", "資產配置"]
+    },
+    {
+      "id": "R03", "note": "英文履歷",
+      "text": "Emily Chang\nFemale, 29 years old\nPhone: +886 912 345 678\nEducation: Lakemont University, B.S. in Computer Science\nLinkedIn: linkedin.com/in/emily-chang-demo\n\nExperience\nBackend Engineer, Demo Fintech Inc.\n- Built REST APIs in Java and Spring Boot serving 2M requests per day",
+      "hide": ["Emily Chang", "Female", "29 years old", "+886 912 345 678", "Lakemont University", "linkedin.com/in/emily-chang-demo"],
+      "keep": ["REST APIs", "Java", "Spring Boot", "2M requests per day"]
+    },
+    {
+      "id": "R04", "note": "民國年、兵役、身分證字號",
+      "text": "姓名：李志豪\n出生日期：民國 82 年 5 月 3 日\n身分證字號：A123456789\n兵役狀況：役畢（陸軍義務役）\n通訊地址：台北市大安區虛構路 100 號 5 樓\n\n專長：SQL、Tableau、資料分析",
+      "hide": ["李志豪", "民國 82 年 5 月 3 日", "A123456789", "役畢", "陸軍", "大安區虛構路 100 號"],
+      "keep": ["SQL", "Tableau", "資料分析"]
+    },
+    {
+      "id": "R05", "note": "姓名只出現在內文與英文別名",
+      "text": "履歷表\n\n大家都叫我 Kevin，本名林家豪。現職虛構證券營業員，持有信託與保險證照。\n聯絡我：LINE ID kevin_lin_demo、手機 0987654321。",
+      "hide": ["Kevin", "林家豪", "kevin_lin_demo", "0987654321"],
+      "keep": ["營業員", "信託", "保險證照"]
+    },
+    {
+      "id": "R06", "note": "學校簡稱與畢業年份",
+      "text": "學歷\n2012 - 2016 台大資工系 學士\n2016 - 2018 清大資工所 碩士\n\n技能：Kubernetes、Docker、AWS",
+      "hide": ["台大", "清大", "2012 - 2016", "2016 - 2018"],
+      "keep": ["Kubernetes", "Docker", "AWS", "學士", "碩士"]
+    },
+    {
+      "id": "R07", "note": "空窗期與照顧家人",
+      "text": "工作經歷\n2015 - 2019 虛構保險 業務專員，個人年度保費收入 1,200 萬元\n2019 - 2021 因照顧家人離開職場\n2021 - 迄今 虛構銀行 理財專員，管理資產 3 億元",
+      "hide": ["照顧家人", "2019 - 2021"],
+      "keep": ["1,200 萬元", "理財專員", "管理資產 3 億元"]
+    },
+    {
+      "id": "R08", "note": "照片說明、社團與宗教",
+      "text": "個人資料\n姓名　張雅雯\n（照片：女性，長髮）\n\n社團經歷：大學基督教團契主席、女子排球校隊\n自我介紹：身高 165 公分，個性開朗。\n\n經歷：虛構電商 資料分析師，使用 Python 與 pandas 建立銷售預測模型。",
+      "hide": ["張雅雯", "女性", "基督教", "女子排球", "身高 165"],
+      "keep": ["資料分析師", "Python", "pandas", "銷售預測模型"]
+    },
+    {
+      "id": "R09", "note": "表格轉出的文字，標題與內容分行",
+      "text": "姓名\n黃柏翰\n性別\n男\n年齡\n45\n婚姻狀況\n已婚\n子女\n2 人\n應徵職務\n資深後端工程師\n\n工作經驗\n虛構科技 技術主管，帶領 8 人團隊，負責交易系統的 REST API 設計。",
+      "hide": ["黃柏翰", "45", "已婚", "2 人"],
+      "keep": ["技術主管", "8 人團隊", "REST API"]
+    },
+    {
+      "id": "R10", "note": "國籍與身心障礙",
+      "text": "姓名：Maria Santos\n國籍：菲律賓\n身分：持有工作許可；領有身心障礙手冊（聽覺）\n\n經歷：虛構銀行 客服專員 4 年，處理英文與中文客戶申訴，滿意度 4.8 分。",
+      "hide": ["Maria Santos", "菲律賓", "身心障礙", "聽覺"],
+      "keep": ["客服專員 4 年", "滿意度 4.8 分"]
+    },
+    {
+      "id": "R11", "note": "推薦人與家人的資訊",
+      "text": "姓名：吳佩珊\n推薦人：虛構銀行 分行經理 周建明先生 0922-111-222\n家庭狀況：父親經營工廠，母親為國小教師\n\n證照：信託業務人員、人身保險業務員",
+      "hide": ["吳佩珊", "周建明", "0922-111-222", "父親經營工廠", "母親為國小教師"],
+      "keep": ["信託業務人員", "人身保險業務員"]
+    },
+    {
+      "id": "R12", "note": "個人網站與 GitHub",
+      "text": "趙子軒｜後端工程師\nGitHub：github.com/zixuan-demo　部落格：https://zixuan-demo.example.com\n32 歲，現居新北市板橋區。\n\n專案：以 Kafka 與 Redis 建立即時風控系統，延遲由 800 毫秒降到 120 毫秒。",
+      "hide": ["趙子軒", "github.com/zixuan-demo", "zixuan-demo.example.com", "32 歲", "板橋"],
+      "keep": ["Kafka", "Redis", "即時風控系統", "120 毫秒"]
+    }
+  ]
+}

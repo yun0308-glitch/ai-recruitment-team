@@ -13,6 +13,7 @@ class FaultyLLM:
 
     def __init__(self, inner: Any, fault: str):
         self.inner, self.fault, self.calls = inner, fault, Counter()
+        self.deterministic = getattr(inner, "deterministic", False)
 
     def generate(self, task, system, payload, schema):
         key = (task, payload.get("candidate_id"))

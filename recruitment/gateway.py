@@ -33,7 +33,7 @@ PERMISSIONS: dict[str, set[str]] = {
     "job_requirement": {"search_knowledge", "get_corrections", "check_bias"},
     "resume_screening": {"parse_resume", "match_skills", "expand_skills", "get_corrections"},
     "interview_planner": {"search_knowledge", "get_corrections", "check_bias"},
-    "interview_recorder": {"parse_transcript", "transcribe_audio"},
+    "interview_recorder": {"parse_transcript", "transcribe_audio", "check_bias"},
     "evaluation": {"get_corrections", "check_quotes"},
     "coordinator": {
         "validate_schema", "check_quotes", "check_bias", "build_radar",

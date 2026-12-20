@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import statistics
 from typing import Any
 
 from ..schemas import ConcernReview, EvaluationAnalysis
@@ -54,6 +56,41 @@ def evidence_items(report: dict[str, Any], record: dict[str, Any], resume_text: 
     ]
 
 
+def linked_scores(report: dict[str, Any]) -> dict[int, list[str]]:
+    """合規疑慮引用的那段發言，同時也是哪些分數的證據。回傳 {疑慮的位置: [職能編號]}。
+
+    疑慮與分數是分開產生的，可能出現「有疑慮的那句話反而替相關職能加分」；找出來交給人重新確認。
+    """
+    out = {}
+    for i, c in enumerate(report.get("concerns", [])):
+        ids = [
+            s["competency_id"] for s in report["scores"]
+            if s["score"] is not None and any(e["turn_id"] == c["turn_id"] for e in s["evidence"])
+        ]
+        if ids:
+            out[i] = ids
+    return out
+
+
+def combine_runs(runs: list[dict[str, Any]]) -> dict[str, Any]:
+    """把多次獨立評分合成一份：每項職能取中位數，並保留每一次的分數讓人看到波動。
+
+    半數以上認為證據不足時不給分。證據與評語取自分數等於結果的那一次，維持「分數對得上引用」。
+    """
+    if len(runs) == 1:
+        return runs[0]
+    picked = []
+    for first in runs[0]["scores"]:
+        entries = [next(s for s in r["scores"] if s["competency_id"] == first["competency_id"]) for r in runs]
+        given = [e["score"] for e in entries]
+        scored = sorted(g for g in given if g is not None)
+        value = None if len(scored) * 2 <= len(given) else statistics.median_low(scored)
+        picked.append({**next(e for e in entries if e["score"] == value), "runs": given})
+    # 摘要取自和結果最接近的那一次
+    distance = lambda r: sum(a["score"] != b["score"] for a, b in zip(r["scores"], picked))  # noqa: E731
+    return {**min(runs, key=distance), "scores": picked}
+
+
 CONCERN_PROMPT = """你協助面試官檢視面試內容，找出候選人描述「自己做過，或表示會這樣做」，而且可能違反法規、公司內控或專業倫理的做法，供面試官追問。
 
 規則：
@@ -80,24 +117,36 @@ class EvaluationAgent(Agent):
 6. 不做錄用、淘汰或排名建議。"""
 
     def run(self, task: dict[str, Any]) -> dict[str, Any]:
+        jd = task["jd"]
         payload = {
             "candidate_id": task["candidate_id"],
-            "jd": task["jd"],
+            "jd": jd,
             "scoring_guides": [
                 {k: q[k] for k in ("id", "competency_ids", "scoring_guide")} for q in task["plan"]["questions"]
             ],
             "qa": usable_answers(task["record"]),
             "resume_text": task["resume_text"],
-            "corrections": self.tool("get_corrections", kind="evaluation")["results"],
+            "corrections": self.tool("get_corrections", kind="evaluation", query=f"{jd['title']} {jd['summary']}")["results"],
             "feedback": task["feedback"],
         }
-        output = self.ask("evaluation", payload, EvaluationAnalysis)
-        # 交件前自我檢查引用，有問題只自行修正一次；Coordinator 收件時仍會獨立再查
-        if missing := self._missing_quotes(output, task):
-            notes = [f"{k}：引用在候選人回答或履歷中找不到，請改用原句或將 score 設為 null" for k in missing]
-            output = self.ask("evaluation", {**payload, "feedback": [*task["feedback"], *notes]}, EvaluationAnalysis)
-        output["concerns"] = self.find_concerns(task["jd"], task["record"], task["feedback"])
-        return {"output": output, "context": {"self_corrected": missing}}
+        runs, fixed = [], []
+        for _ in range(self.repeats()):
+            output = self.ask("evaluation", payload, EvaluationAnalysis)
+            # 交件前自我檢查引用，有問題只自行修正一次；Coordinator 收件時仍會獨立再查
+            if missing := self._missing_quotes(output, task):
+                notes = [f"{k}：引用在候選人回答或履歷中找不到，請改用原句或將 score 設為 null" for k in missing]
+                output = self.ask("evaluation", {**payload, "feedback": [*task["feedback"], *notes]}, EvaluationAnalysis)
+                fixed += missing
+            runs.append(output)
+        output = combine_runs(runs)
+        output["concerns"] = self.find_concerns(jd, task["record"], task["feedback"])
+        return {"output": output, "context": {"self_corrected": sorted(set(fixed))}}
+
+    def repeats(self) -> int:
+        """同一份面試重複評分的次數。LLM 每次給分會有波動，多評幾次才看得出哪些項目不穩定。"""
+        if getattr(self.llm, "deterministic", False):  # 離線規則每次結果相同，不必重複
+            return 1
+        return max(1, int(os.getenv("EVAL_RUNS") or 3))
 
     def find_concerns(self, jd: dict[str, Any], record: dict[str, Any], feedback: list[str] = ()) -> list[dict[str, Any]]:
         """獨立於評分的另一次詢問：評分看表現好壞，這裡只看做法是否需要追問，兩者不互相影響。"""

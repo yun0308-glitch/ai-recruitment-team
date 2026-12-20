@@ -33,7 +33,7 @@ class InterviewPlannerAgent(Agent):
                 "jd": jd,
                 "screening": task["screening"],
                 "past_questions": past,
-                "corrections": self.tool("get_corrections", kind="plan")["results"],
+                "corrections": self.tool("get_corrections", kind="plan", query=f"{jd['title']} {jd['summary']}")["results"],
                 "feedback": task["feedback"],
             },
             InterviewPlan,

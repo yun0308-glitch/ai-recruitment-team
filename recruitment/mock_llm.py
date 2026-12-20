@@ -105,6 +105,8 @@ REFUSED = re.compile(r"不會讓|不能|不可以|拒絕|沒有答應|通報|制
 
 
 class MockLLM:
+    deterministic = True  # 相同輸入必然得到相同輸出
+
     def generate(self, task: str, system: str, payload: dict[str, Any], schema: type[BaseModel]) -> dict[str, Any]:
         return getattr(self, f"_{task}")(payload)
 

@@ -8,11 +8,13 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+from recruitment.agents.evaluation import linked_scores
 from recruitment.config import Settings
 from recruitment.coordinator import JD
 from recruitment.demo import demo_of
 from recruitment.tools.checks import build_radar
 from recruitment.tools.skills import UNREAD
+from recruitment.tools.speech import list_speakers
 
 from . import components as ui
 from . import documents as docs
@@ -224,6 +226,18 @@ def form_interview(v: dict, k: str, state: dict, submit: Submit, left: Any, righ
                     placeholder="面試官：請分享一次跨部門溝通的經驗。\n候選人：我之前和業務部門一起整理需求……",
                     help="每行以「面試官：」或「候選人：」開頭；可用「候選人（信心0.5）：」標示轉錄信心。",
                 )
+                script = st.file_uploader(
+                    "或上傳會議軟體匯出的逐字稿", ["vtt", "srt", "txt"], key=f"{k}-{cid}-v",
+                    help="Teams、Zoom、Meet 的逐字稿會帶發言者姓名；上傳後指定誰是面試官即可。",
+                )
+                if script and not out[cid]["transcript"].strip():
+                    out[cid]["transcript"] = script.getvalue().decode("utf-8", errors="replace")
+                if speakers := list_speakers(out[cid]["transcript"]):
+                    out[cid]["interviewers"] = st.multiselect(
+                        "逐字稿用姓名標示發言者。哪幾位是面試官？", speakers, key=f"{k}-{cid}-who",
+                        help="其餘的人視為候選人。姓名只用來分辨發言者，不會交給 AI。",
+                    )
+                    todo += [f"{cid} 的面試官是誰"] * (not out[cid]["interviewers"])
                 audio = st.file_uploader("或上傳錄音檔（需安裝 faster-whisper）", ["wav", "mp3", "m4a"], key=f"{k}-{cid}-f")
                 if audio:
                     out[cid]["_audio"] = audio
@@ -246,25 +260,52 @@ def form_interview(v: dict, k: str, state: dict, submit: Submit, left: Any, righ
 
 def form_gate_record(v: dict, k: str, state: dict, submit: Submit, left: Any, right: Any) -> None:
     options = {"confirm": "內容正確", "correct": "更正內容", "unusable": "不採用"}
+    names = comp_names(state)
+    gaps = v.get("coverage", {})
     out, todo = {}, []
     with left:
         for tab, (cid, rec) in zip(st.tabs([f"{c} 的逐字稿" for c in v["records"]]), v["records"].items()):
             with tab:
+                if cid in gaps:
+                    missed = "、".join(names[x] for x in gaps[cid]["uncovered"])
+                    ui.show(
+                        f'<div class="alert note"><b>沒有問到：{ui.esc(missed)}</b><br>這些職能沒有可用的回答，評分時會標成「證據不足」。'
+                        + (f'題庫中沒問到的題目：{ui.esc("、".join(gaps[cid]["unasked"]))}。' if gaps[cid]["unasked"] else "")
+                        + "</div>"
+                    )
                 st.caption("橘框是需要你確認的段落。")
                 ui.show(ui.chat(rec))
     with right:
         for cid, rec in v["records"].items():
+            out[cid] = {}
+            if cid in gaps:
+                missed = "、".join(names[x] for x in gaps[cid]["uncovered"])
+                plan = st.radio(
+                    f"{cid}：「{missed}」沒有問到，要怎麼處理？", ["continue", "add"], index=None, key=f"{k}-{cid}-cov",
+                    format_func={"continue": "照目前的內容繼續，這些職能不評分", "add": "已經補問，補上逐字稿"}.get,
+                )
+                out[cid]["coverage"] = {"action": plan}
+                todo += [f"{cid} 沒問到的職能要怎麼處理"] * (plan is None)
+                if plan == "add":
+                    more = st.text_area(
+                        f"{cid} 補問的逐字稿", key=f"{k}-{cid}-more", height=160,
+                        placeholder="面試官：……\n候選人：……", help="會接在原本的面試內容後面，再請 AI 重新整理。",
+                    )
+                    out[cid]["coverage"]["transcript"] = more
+                    todo += [f"{cid} 補問的逐字稿"] * (not more.strip())
+                    continue  # 紀錄會重新整理，下面的段落到時再確認
             reasons: dict[str, list[str]] = {}
             for d in rec["doubts"]:
                 reasons.setdefault(d["turn_id"], []).append(d["reason"])
-            out[cid] = {}
+            asked = {f["turn_id"] for f in rec.get("flagged_questions", [])}
             for t in rec["turns"]:
                 if t["id"] not in reasons:
                     continue
                 key, name = f"{k}-{cid}-{t['id']}", f"{cid} 第 {t['id'][1:]} 句"
                 st.markdown(f"**{name}**")
                 ui.show(ui.quote(t["text"]) + f'<p class="mute">原因：{ui.esc("、".join(reasons[t["id"]]))}</p>')
-                action = st.radio("這句話怎麼處理？", list(options), format_func=options.get, index=None, key=f"{key}-a")
+                labels = {**options, "confirm": "與工作有關，保留", "unusable": "不採用，候選人對這題的回答也不列入評分"} if t["id"] in asked else options
+                action = st.radio("這句話怎麼處理？", list(options), format_func=labels.get, index=None, key=f"{key}-a")
                 a = {"action": action, "text": None}
                 todo += [f"{name}的處理方式"] * (action is None)
                 if action == "correct":
@@ -283,8 +324,8 @@ def form_gate_evaluation(v: dict, k: str, state: dict, submit: Submit, left: Any
     own = st.session_state.get(f"{k}-own")  # 面試官鎖定的分數；鎖定後才看得到 AI 的分數
     with right:
         blind = st.toggle(
-            "先自己評分，再看 AI 的分數", key=f"{k}-blind", disabled=own is not None, value=own is not None,
-            help="先看到 AI 的分數，容易不自覺跟著給分。系統會記錄兩者的差距，不會用來更改分數。",
+            "先自己評分，再看 AI 的分數", key=f"{k}-blind", disabled=own is not None, value=True,
+            help="先看到 AI 的分數，容易不自覺跟著給分，所以預設先由你評分。系統會記錄兩者的差距，不會用來更改分數。",
         )
     hidden = blind and own is None
     with left:
@@ -336,12 +377,26 @@ def form_gate_evaluation(v: dict, k: str, state: dict, submit: Submit, left: Any
                 todo += [f"{cid} 至少調整一項分數"] * (not changes)
             if action != "reject":
                 handled = out[cid]["concerns"] = []
+                linked, changed = linked_scores(ev), {a["competency_id"] for a in out[cid].get("adjustments", [])}
+                again: set[str] = set()
                 for i, c in enumerate(ev.get("concerns", []), 1):
                     name = f"{cid} 合規疑慮 {i}"
                     status = st.radio(f"{name}（{c['turn_id']}）怎麼處理？", list(ui.CONCERN), format_func=ui.CONCERN.get, index=None, key=f"{k}-{cid}-n{i}")
                     note = reason_input(f"{name} 的說明", f"{k}-{cid}-n{i}-r", "已向候選人追問，確認確實如此")
                     handled.append({"status": status, "note": note})
                     todo += [f"{name}的處理結果"] * (status is None) + [f"{name}的說明"] * (not note.strip())
+                    if status == "confirmed":
+                        again |= set(linked.get(i - 1, []))
+                # 有疑慮的那段話同時替某項職能加分時，那個分數要重新看過
+                kept = []
+                for x in (x for x in ev["scores"] if x["competency_id"] in again - changed):
+                    comp, now = x["competency_id"], x["score"]
+                    st.warning(f"{cid}「{names[comp]}」目前 {now} 分，引用的正是你確認有疑慮的那段話。請選「我要調整」修改分數，或確認維持。")
+                    if st.checkbox(f"我重新看過，{cid}「{names[comp]}」維持 {now} 分", key=f"{k}-{cid}-{comp}-keep"):
+                        kept.append(comp)
+                    else:
+                        todo.append(f"{cid}「{names[comp]}」的分數要調整或確認維持")
+                out[cid]["rechecked"] = kept
             out[cid]["reason"] = reason_input(f"{cid} 的理由", f"{k}-{cid}-r", "分數與引用的原句相符")
             todo += [f"{cid} 的理由"] * (not out[cid]["reason"].strip())
         finish(k, "送出覆核結果", todo, lambda: submit(out))
@@ -426,11 +481,11 @@ GATES = {
         form_interview,
     ),
     "gate_record": Gate(
-        4, "確認聽不清楚的段落", "橘框段落和它的前後文", "選擇內容正確、更正，或不採用", "AI 根據確認後的內容整理證據與評分",
+        4, "確認面試紀錄", "橘框段落和它的前後文，以及有沒有職能沒問到", "逐句選擇保留、更正或不採用；沒問到的可以補問", "AI 根據確認後的內容整理證據與評分",
         form_gate_record, 4,
     ),
     "gate_evaluation": Gate(
-        5, "檢查 AI 的評分", "合規疑慮，以及分數和候選人的原句是否相符", "處理每項疑慮，再同意、調整分數或退回", "系統彙整成比較報告",
+        5, "檢查 AI 的評分", "候選人的原句、合規疑慮，以及 AI 幾次評分是否一致", "先自己評分，再處理每項疑慮，然後同意、調整或退回", "系統彙整成比較報告",
         form_gate_evaluation, 5,
     ),
     "gate_final": Gate(
@@ -467,7 +522,7 @@ def form_key(case_id: str, gate: str, state: dict[str, Any]) -> str:
 def scores_hidden(state: dict[str, Any]) -> bool:
     """面試官正在獨立評分：其他分頁也不能露出 AI 的分數。"""
     k = form_key(state["case_id"], "gate_evaluation", state)
-    return bool(st.session_state.get(f"{k}-blind")) and f"{k}-own" not in st.session_state
+    return bool(st.session_state.get(f"{k}-blind", True)) and f"{k}-own" not in st.session_state
 
 
 def save_upload(case_id: str, stem: str, file) -> str:

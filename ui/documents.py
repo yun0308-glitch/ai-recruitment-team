@@ -1,4 +1,4 @@
-"""可下載的文件：評估報告、面試題本、候選人告知書、匯出表格。"""
+"""可下載的文件：評估報告、面試題本、候選人告知書、給候選人的結果說明、匯出表格。"""
 from __future__ import annotations
 
 import csv
@@ -70,6 +70,35 @@ def notice(title: str) -> str:
 <li>查詢、更正或刪除你的個人資料。</li><li>對結果提出意見，並要求由人重新審查。</li></ul>
 <p style="margin-top:14px">聯絡窗口：＿＿＿＿＿＿　電話／Email：＿＿＿＿＿＿</p>
 <h2>同意</h2><p>□ 我了解以上說明，同意錄音並由 AI 協助整理。　□ 我不同意。</p><p style="margin-top:18px">簽名：＿＿＿＿＿＿　日期：＿＿＿＿＿＿</p>""",
+    )
+
+
+def candidate_summary(cid: str, state: dict[str, Any], decision: dict[str, Any]) -> str:
+    """給候選人本人的說明：AI 做了什麼、依據他說過的哪些話、決定由誰做。
+
+    不含分數、合規疑慮與其他候選人的資料；這些是否提供，由公司決定。
+    """
+    art, jd = state["artifacts"], state["artifacts"][JD]
+    ev = art.get(f"evaluation:{cid}")
+    names = {c["id"]: c["name"] for c in jd["competencies"]}
+    basis = ""
+    for s in ev["scores"] if ev else []:
+        quotes = "".join(ui.quote(e["quote"], "面試" if e["turn_id"] else "履歷") for e in s["evidence"])
+        basis += f'<div class="comp"><header><b>{esc(names[s["competency_id"]])}</b></header>{quotes or "<p class=mute>面試中沒有談到，這一項沒有評分。</p>"}</div>'
+    said = f"<h2>評估時參考了你的這些話</h2><p class='mute'>以下是你在履歷或面試中的原句，由程式逐字核對過。</p>{basis}" if basis else ""
+    return _page(
+        "招募結果說明",
+        f"""<h1>招募結果說明</h1><p class="mute">應徵職務：{esc(jd['title'])}　編號：{esc(cid)}</p>
+<div class="alert note" style="margin-top:14px">範本：請由公司確認內容後再提供給候選人。</div>
+<h2>結果</h2><p><b>{esc(ui.DECISION[decision['decision']])}</b></p>
+<p class="mute">這個決定由人資與面試官做出，並留有書面理由。AI 沒有決定權，也沒有自動淘汰任何人。</p>
+<h2>AI 在過程中做了什麼</h2><ul><li>整理你的履歷，對照職缺需要的技能。履歷沒寫到的只標成「未提及」，不會當成不具備。</li>
+<li>把面試內容整理成文字，找出與各項工作能力有關的原句，並提出評分建議。</li>
+<li>你的姓名、年齡、性別、學校等資訊，在交給 AI 之前已先遮蔽。</li></ul>
+<h2>人做了什麼</h2><ul><li>核准職缺條件與面試題目。</li><li>對照你的原句，逐項檢查並可修改 AI 的評分建議。</li><li>做出最後決定。</li></ul>
+{said}
+<h2>如果你有不同意見</h2><p>你可以要求由人重新審查，也可以查詢、更正或刪除你的個人資料。</p>
+<p style="margin-top:14px">聯絡窗口：＿＿＿＿＿＿　電話／Email：＿＿＿＿＿＿</p>""",
     )
 
 

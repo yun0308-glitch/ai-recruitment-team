@@ -37,6 +37,23 @@ def interviewees(state: dict[str, Any]) -> list[str]:
     return [c for c in active(state) if c in state.get("selected", [])]
 
 
+def coverage(state: dict[str, Any], cid: str) -> dict[str, list[str]]:
+    """面試實際問到了什麼：題庫中沒問到的題目，以及完全沒有可用回答的職能。
+
+    在評分之前就讓面試官知道，還來得及補問；否則只會在評分時看到「證據不足」。
+    """
+    art = state["artifacts"]
+    record, skip = art[f"record:{cid}"], set(art[f"record:{cid}"]["unusable_turn_ids"])
+    said = {t["id"] for t in record["turns"] if t["speaker"] == "candidate" and t["id"] not in skip}
+    answered = [p for p in record["pairs"] if said & set(p["answer_turn_ids"])]
+    asked = {p["question_id"] for p in answered}
+    covered = {k for p in answered for k in p["competency_ids"]}
+    return {
+        "unasked": [q["id"] for q in art[f"plan:{cid}"]["questions"] if q["id"] not in asked],
+        "uncovered": [c["id"] for c in art[JD]["competencies"] if c["id"] not in covered],
+    }
+
+
 # ── 路由（純函式，方便測試） ───────────────────────────────────────────
 def next_steps(state: dict[str, Any]) -> list[tuple[str, str]]:
     """回傳 [(節點, 單位)]；多筆代表平行派工。"""
@@ -244,7 +261,14 @@ class Coordinator:
                 "quality_review",
                 "你是品質檢查員。只檢查每項評分是否與所附證據、rubric 明顯矛盾，"
                 "不重新評分，也不評論候選人是否適合。沒有明顯矛盾時 acceptable 為 true。",
-                {"competencies": state["artifacts"][JD]["competencies"], "evaluation": {k: v for k, v in d.items() if k != "concerns"}},
+                {
+                    "competencies": state["artifacts"][JD]["competencies"],
+                    # 不含合規疑慮與各次評分：只看定案的分數和證據是否矛盾
+                    "evaluation": {
+                        **{k: v for k, v in d.items() if k != "concerns"},
+                        "scores": [{k: v for k, v in s.items() if k != "runs"} for s in d["scores"]],
+                    },
+                },
                 QualityVerdict,
             )
         except AgentError as e:  # 輔助檢查失敗不阻擋流程，後面仍有人工覆核
@@ -351,6 +375,9 @@ class Coordinator:
             r["suggested_order"] = (
                 prev["suggested_order"] if prev and prev["weighted_score"] == r["weighted_score"] else i + 1
             )
+            gap = None if not prev or None in (prev["weighted_score"], r["weighted_score"]) else prev["weighted_score"] - r["weighted_score"]
+            if gap is not None and 0 < gap < 1:  # AI 重複評分的波動就有這麼大
+                r["notes"].append(f"與 {prev['candidate_id']} 相差不到 1 分，順序不代表高下，請以證據比較")
         report = {
             "job_title": jd["title"],
             "ranking": rows,

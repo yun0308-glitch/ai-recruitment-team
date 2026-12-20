@@ -73,7 +73,7 @@ class ResumeScreeningAgent(Agent):
                 "jd": jd,
                 "resume_text": text,
                 "skill_hints": hints,
-                "corrections": self.tool("get_corrections", kind="screening")["results"],
+                "corrections": self.tool("get_corrections", kind="screening", query=f"{jd['title']} {jd['summary']}")["results"],
                 "feedback": task["feedback"],
             },
             ScreeningAnalysis,

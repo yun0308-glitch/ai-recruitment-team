@@ -17,7 +17,7 @@ from recruitment.config import ROOT, Settings
 GATE_NAMES = {
     "clarify_jd": "HR 回答追問", "gate_jd": "關卡 1：HR 核准 JD", "gate_screening": "關卡 2：HR 決定面試名單",
     "gate_plan": "關卡 3：面試官確認題庫", "interview": "真人面試（提供逐字稿）",
-    "gate_record": "關卡 4：確認轉錄疑慮", "gate_evaluation": "關卡 5：覆核評估結果",
+    "gate_record": "關卡 4：確認面試紀錄", "gate_evaluation": "關卡 5：覆核評估結果",
     "gate_final": "HR 最終決策", "escalation": "例外：轉交 HR 處理",
 }
 CONCERN = {"confirmed": "確認有疑慮", "cleared": "已釐清", "dismissed": "AI 誤判", None: "未處理"}

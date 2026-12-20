@@ -24,14 +24,18 @@ def final_decisions(state: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def open_review(state: dict[str, Any], candidate_id: str, request: str) -> int:
+def _actor(who: str) -> str:
+    return f"HR（{who.strip()[:40]}）" if who.strip() else "HR"
+
+
+def open_review(state: dict[str, Any], candidate_id: str, request: str, who: str = "") -> int:
     if candidate_id not in state.get("resumes", {}):
         raise ValueError("找不到這位候選人")
     if len(request.strip()) < 2:
         raise ValueError("請填寫候選人的意見")
     number = store.add_review(state["case_id"], candidate_id, request.strip())
     # 意見內容可能含個資，稽核只記編號與長度
-    store.write_audit(state["case_id"], "HR", "review_opened", f"review:{candidate_id}", {"review": number, "chars": len(request.strip())})
+    store.write_audit(state["case_id"], _actor(who), "review_opened", f"review:{candidate_id}", {"review": number, "chars": len(request.strip())})
     return number
 
 
@@ -40,7 +44,9 @@ def has_confirmed_concern(state: dict[str, Any], candidate_id: str) -> bool:
     return any(c.get("status") == "confirmed" for c in ev.get("concerns", []))
 
 
-def close_review(state: dict[str, Any], number: int, reply: str, decision: str | None = None, acknowledged: bool = False) -> None:
+def close_review(
+    state: dict[str, Any], number: int, reply: str, decision: str | None = None, acknowledged: bool = False, who: str = ""
+) -> None:
     """decision 為 None 代表維持原決定。"""
     review = next((r for r in store.list_reviews(state["case_id"]) if r["id"] == number), None)
     if not review or review["replied_at"]:
@@ -58,6 +64,6 @@ def close_review(state: dict[str, Any], number: int, reply: str, decision: str |
             raise ValueError("有已確認的合規疑慮，錄用前請勾選知悉")
     store.reply_review(number, reply.strip(), decision)
     store.write_audit(
-        state["case_id"], "HR", "review_closed", f"review:{cid}",
+        state["case_id"], _actor(who), "review_closed", f"review:{cid}",
         {"review": number, "decision": decision or "unchanged", "reason": reply.strip()},
     )

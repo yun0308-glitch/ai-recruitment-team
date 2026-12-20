@@ -1,7 +1,8 @@
 """長期記憶與稽核日誌（SQLite）。
 
 - knowledge：已核准 JD、已確認題目，附向量可做相似度檢索
-- corrections：人工修正紀錄，作為後續的 few-shot 參考
+- corrections：人工修正紀錄，作為後續的 few-shot 參考；只取職缺相近的，且理由不得涉及歧視
+- demographics：候選人自願提供的統計資料，只用於稽核各族群的通過率，不會交給 AI
 - audit：以雜湊鏈串接的稽核日誌，觸發器禁止修改與刪除
 """
 from __future__ import annotations
@@ -17,7 +18,8 @@ from typing import Any, Iterator
 
 import numpy as np
 
-from .textutil import embed
+from .bias import check_bias
+from .textutil import embed, similarity
 
 DDL = """
 CREATE TABLE IF NOT EXISTS knowledge(
@@ -25,7 +27,10 @@ CREATE TABLE IF NOT EXISTS knowledge(
   data TEXT NOT NULL, vector BLOB NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS corrections(
   id INTEGER PRIMARY KEY, kind TEXT NOT NULL, before TEXT, after TEXT,
-  reason TEXT NOT NULL, created_at TEXT NOT NULL);
+  reason TEXT NOT NULL, created_at TEXT NOT NULL, context TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS demographics(
+  case_id TEXT NOT NULL, candidate_id TEXT NOT NULL, gender TEXT NOT NULL, age_band TEXT NOT NULL,
+  PRIMARY KEY(case_id, candidate_id));
 CREATE TABLE IF NOT EXISTS notifications(
   id INTEGER PRIMARY KEY, case_id TEXT NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS cases(
@@ -58,6 +63,8 @@ def connect() -> Iterator[sqlite3.Connection]:
     try:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.executescript(DDL)
+        if "context" not in {r["name"] for r in conn.execute("PRAGMA table_info(corrections)")}:  # 舊版資料庫
+            conn.execute("ALTER TABLE corrections ADD COLUMN context TEXT NOT NULL DEFAULT ''")
         yield conn
     finally:
         conn.close()
@@ -101,23 +108,34 @@ def search_knowledge(kind: str, query: str, limit: int = 3) -> dict[str, Any]:
     }
 
 
-def save_correction(kind: str, before: Any, after: Any, reason: str) -> dict[str, Any]:
+RELATED = 0.35  # 職缺說明的相似度達到這個值才視為相近；依離線字元向量訂定，換用語意模型時需重新調整
+
+
+def save_correction(kind: str, before: Any, after: Any, reason: str, context: str = "") -> dict[str, Any]:
+    """context：這筆修正發生在哪個職缺（職稱與摘要），之後用來判斷是否適用於其他案件。"""
     with connect() as c:
         c.execute(
-            "INSERT INTO corrections(kind,before,after,reason,created_at) VALUES(?,?,?,?,?)",
-            (kind, _dump(before), _dump(after), reason, now()),
+            "INSERT INTO corrections(kind,before,after,reason,created_at,context) VALUES(?,?,?,?,?,?)",
+            (kind, _dump(before), _dump(after), reason, now(), context),
         )
     return {"saved": True}
 
 
-def get_corrections(kind: str, limit: int = 3) -> dict[str, Any]:
+def get_corrections(kind: str, limit: int = 3, query: str = "") -> dict[str, Any]:
+    """最近的人工修正。有 query 時只回傳職缺相近的，避免把工程師案的修正套到理財專員案。
+
+    理由是人寫的自由文字，涉及年齡、性別等條件的不會交給 AI 當成範例。
+    """
     with connect() as c:
         rows = c.execute(
-            "SELECT before,after,reason FROM corrections WHERE kind=? ORDER BY id DESC LIMIT ?", (kind, limit)
+            "SELECT before,after,reason,context FROM corrections WHERE kind=? ORDER BY id DESC LIMIT 200", (kind,)
         ).fetchall()
+    rows = [r for r in rows if check_bias([r["reason"]])["ok"]]
+    if query:
+        rows = [r for r in rows if r["context"] and similarity(query, r["context"]) >= RELATED]
     return {
         "results": [
-            {"before": json.loads(r["before"]), "after": json.loads(r["after"]), "reason": r["reason"]} for r in rows
+            {"before": json.loads(r["before"]), "after": json.loads(r["after"]), "reason": r["reason"]} for r in rows[:limit]
         ]
     }
 
@@ -129,6 +147,11 @@ def notify_hr(case_id: str, message: str) -> dict[str, Any]:
             "INSERT INTO notifications(case_id,message,created_at) VALUES(?,?,?)", (case_id, message, now())
         )
     return {"queued": True}
+
+
+def list_notifications(limit: int = 5) -> list[dict[str, Any]]:
+    with connect() as c:
+        return [dict(r) for r in c.execute("SELECT * FROM notifications ORDER BY id DESC LIMIT ?", (limit,))]
 
 
 # ── 稽核日誌 ──────────────────────────────────────────────────────────
@@ -211,3 +234,19 @@ def delete_case(case_id: str) -> None:
         c.execute("DELETE FROM cases WHERE case_id=?", (case_id,))
         c.execute("DELETE FROM notifications WHERE case_id=?", (case_id,))
         c.execute("DELETE FROM reviews WHERE case_id=?", (case_id,))
+        c.execute("DELETE FROM demographics WHERE case_id=?", (case_id,))
+
+
+# ── 稽核用的統計資料 ──────────────────────────────────────────────────
+def set_demographics(case_id: str, candidate_id: str, gender: str, age_band: str) -> None:
+    """兩項都未提供時不留紀錄。這些資料不寫入稽核日誌，也不會出現在任何交給 AI 的內容。"""
+    with connect() as c:
+        c.execute("DELETE FROM demographics WHERE case_id=? AND candidate_id=?", (case_id, candidate_id))
+        if gender or age_band:
+            c.execute("INSERT INTO demographics VALUES(?,?,?,?)", (case_id, candidate_id, gender, age_band))
+
+
+def list_demographics(case_id: str | None = None) -> list[dict[str, Any]]:
+    where, args = ("WHERE case_id=?", (case_id,)) if case_id else ("", ())
+    with connect() as c:
+        return [dict(r) for r in c.execute(f"SELECT * FROM demographics {where} ORDER BY case_id,candidate_id", args)]

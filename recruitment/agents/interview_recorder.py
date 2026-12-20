@@ -21,6 +21,28 @@ def split_by_speaker(pair: dict[str, Any], speakers: dict[str, str]) -> dict[str
     return {**pair, "question_turn_ids": asked, "answer_turn_ids": answered}
 
 
+def join_parsed(first: dict[str, Any], more: dict[str, Any]) -> dict[str, Any]:
+    """把補問的逐字稿接在原本的內容之後，發言編號接續下去。"""
+    shift = len(first["turns"])
+    renumber = lambda tid: f"T{int(tid[1:]) + shift}"  # noqa: E731
+    return {
+        "turns": first["turns"] + [{**t, "id": renumber(t["id"])} for t in more["turns"]],
+        "doubts": first["doubts"] + [{**d, "turn_id": renumber(d["turn_id"])} for d in more["doubts"]],
+        "security_flags": list(dict.fromkeys(first["security_flags"] + more["security_flags"])),
+    }
+
+
+def answers_after(turns: list[dict[str, Any]], turn_id: str) -> list[str]:
+    """某次提問之後、下一次面試官發言之前，候選人說的話。"""
+    ids = [t["id"] for t in turns]
+    out = []
+    for t in turns[ids.index(turn_id) + 1 :]:
+        if t["speaker"] == "interviewer":
+            break
+        out.append(t["id"])
+    return out
+
+
 class InterviewRecorderAgent(Agent):
     name = "interview_recorder"
     description = "整理面試逐字稿，區分發言者並將回答對應到題目與職能，標記轉錄疑慮"
@@ -38,10 +60,14 @@ class InterviewRecorderAgent(Agent):
         if not interview.get("consent"):
             raise AgentError("尚未取得候選人同意，不得處理面試紀錄", retryable=False)
         threshold = float(os.getenv("MIN_CONFIDENCE") or 0.7)
+        names = interview.get("interviewers") or []
         if interview.get("audio_path"):
             parsed = self.tool("transcribe_audio", path=interview["audio_path"], min_confidence=threshold)
         else:
-            parsed = self.tool("parse_transcript", text=interview["transcript"], min_confidence=threshold)
+            parsed = self.tool("parse_transcript", text=interview["transcript"], min_confidence=threshold, interviewers=names)
+        if (interview.get("supplement") or "").strip():
+            more = self.tool("parse_transcript", text=interview["supplement"], min_confidence=threshold, interviewers=names)
+            parsed = join_parsed(parsed, more)
         turns = parsed["turns"]
         alignment = self.ask(
             "interview_recorder",
@@ -65,11 +91,21 @@ class InterviewRecorderAgent(Agent):
             for t in turns
             if t["speaker"] == "candidate" and t["id"] not in used and len(t["text"]) >= 15
         ]
+        # 題目事先檢查過，但面試官臨場說的話沒有；問到與職務無關的個人條件時，交給人決定要不要採用
+        asked = [t for t in turns if t["speaker"] == "interviewer"]
+        found = self.tool("check_bias", texts=[t["text"] for t in asked], allow_clients=True)["findings"] if asked else []
+        flagged = []
+        for t in asked:
+            hit = next((f for f in found if f["text"] == t["text"]), None)
+            if hit:
+                flagged.append({"turn_id": t["id"], "category": hit["category"], "matched": hit["matched"], "answer_turn_ids": answers_after(turns, t["id"])})
+                doubts.append({"turn_id": t["id"], "reason": f"面試官的提問可能涉及與職務無關的個人條件（{hit['category']}）"})
         output = {
             "candidate_id": task["candidate_id"],
             "turns": turns,
             "pairs": pairs,
             "doubts": doubts,
             "unusable_turn_ids": [],
+            "flagged_questions": flagged,
         }
         return {"output": output, "context": {"security_flags": parsed["security_flags"]}}

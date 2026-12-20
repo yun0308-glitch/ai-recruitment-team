@@ -116,12 +116,22 @@ class TranscriptDoubt(Strict):
     reason: str
 
 
+class FlaggedQuestion(Strict):
+    """面試官實際說出口、可能與職務無關的提問；是否排除由人決定。"""
+
+    turn_id: str
+    category: str
+    matched: str
+    answer_turn_ids: list[str] = Field(description="候選人對這個提問的回答；人工選擇不採用時一併排除")
+
+
 class InterviewRecord(Strict):
     candidate_id: str
     turns: list[Turn]
     pairs: list[QAPairAlignment]
     doubts: list[TranscriptDoubt]
     unusable_turn_ids: list[str] = Field(default_factory=list)
+    flagged_questions: list[FlaggedQuestion] = Field(default_factory=list)
 
 
 # ── 5. Evaluation Agent ──────────────────────────────────────────────
@@ -171,7 +181,12 @@ class HandledConcern(Concern):
     note: str = Field(default="", description="人工處理的理由")
 
 
+class ReportedScore(CompetencyScore):
+    runs: list[Optional[int]] = Field(default_factory=list, description="重複評分時每一次的分數；只評一次時為空")
+
+
 class EvaluationReport(EvaluationAnalysis):
+    scores: list[ReportedScore]
     concerns: list[HandledConcern] = Field(default_factory=list, description="合規疑慮，與分數分開，不計入加權")
 
 

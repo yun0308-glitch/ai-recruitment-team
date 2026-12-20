@@ -12,9 +12,12 @@ from recruitment.config import Settings
 from recruitment.coordinator import JD, interviewees
 from recruitment.demo import SAMPLES, demo_of, sample_case
 from recruitment.graph import RecruitmentSystem
-from recruitment.oversight import summarize
+from recruitment.oversight import AGE_BANDS, GENDERS, MIN_GROUP, QUICK, selection_rates, summarize
 from recruitment.reviews import close_review, final_decisions, has_confirmed_concern, open_review
-from recruitment.tools.store import list_cases, list_reviews, read_all_audit, read_audit, verify_audit, write_audit
+from recruitment.tools.store import (
+    list_cases, list_demographics, list_notifications, list_reviews, read_all_audit, read_audit, set_demographics, verify_audit,
+    write_audit,
+)
 from ui import components as ui
 from ui import documents as docs
 from ui.gates import GATES, NEXT, comp_names, form_key, save_upload, scores_hidden, show_evaluation, show_jd, stage_of
@@ -53,7 +56,7 @@ def page_home() -> None:
         state, gate = system.state(c["case_id"]), system.pending(c["case_id"])
         cases.append({**c, "state": state, "gate": gate, "name": case_name(c, state)})
 
-    left, right = st.columns([4, 1], vertical_alignment="bottom")
+    left, right = st.columns([3, 1], vertical_alignment="bottom")
     left.title("招募案總覽")
     if right.button("建立招募案", type="primary", icon=":material/add:", width="stretch", key="home-new"):
         go("new")
@@ -83,6 +86,9 @@ def page_home() -> None:
                 ui.show(f'<b>{ui.esc(names[r["case_id"]])}　{ui.esc(r["candidate_id"])}</b><div class="mute">{ui.when(r["created_at"])} 收到，{ui.esc(r["case_id"])}</div>')
             if button.button("前往回覆", key=f"ask-{r['id']}", width="stretch"):
                 go("case", r["case_id"])
+    if notes := [n for n in list_notifications() if n["case_id"] in names]:
+        with st.expander(f"系統通知（最近 {len(notes)} 則）"):
+            ui.show(ui.table(["時間", "案件", "內容"], [[ui.when(n["created_at"]), ui.esc(names[n["case_id"]]), ui.esc(n["message"])] for n in notes]))
     if waiting:
         st.subheader("等你處理")
     for c in waiting:
@@ -212,7 +218,7 @@ def page_new() -> None:
 
 # ── 案件頁 ────────────────────────────────────────────────────────────
 def delete_control(case_id: str) -> None:
-    with st.popover("刪除案件", icon=":material/delete:", width="stretch"):
+    with st.popover("刪除", icon=":material/delete:", width="stretch", help="刪除這個案件"):
         st.warning("刪除後無法復原。")
         st.write(f"將刪除 {case_id} 的進度、履歷與逐字稿內容，以及上傳的檔案。去識別化的稽核日誌會保留。")
         sure = st.checkbox("我確定要刪除這個案件", key=f"del-{case_id}")
@@ -265,7 +271,7 @@ def show_reviews(state: dict[str, Any]) -> None:
             reply = st.text_area("回覆與理由（必填）", key=f"{k}-t", height=90)
             if st.button("送出回覆", type="primary", key=f"{k}-go"):
                 try:
-                    close_review(state, r["id"], reply, decision, known)
+                    close_review(state, r["id"], reply, decision, known, st.session_state.get("who", ""))
                 except ValueError as e:
                     st.error(str(e))
                 else:
@@ -276,7 +282,7 @@ def show_reviews(state: dict[str, Any]) -> None:
         text = st.text_area("候選人的意見", height=90, help="請不要填寫姓名或聯絡方式", placeholder="例如：第三題我有補充說明，但紀錄中沒有看到，希望重新審查。")
         if st.form_submit_button("登記"):
             try:
-                open_review(state, who, text)
+                open_review(state, who, text, st.session_state.get("who", ""))
             except ValueError as e:
                 st.error(str(e))
             else:
@@ -307,8 +313,9 @@ def show_audit(rows: list[dict[str, Any]]) -> None:
     else:
         st.error(f"第 {check['broken_at']} 筆紀錄遭到更動")
     count = lambda e: sum(r["event"] == e for r in rows)  # noqa: E731
+    spent = sum(r["payload"].get("seconds", 0) for r in rows if r["event"] == "agent_run")
     ui.show(
-        f'<div class="figs"><div><b>{count("agent_run")}</b>Agent 執行次數</div><div><b>{count("returned_for_rework")}</b>退回重做</div>'
+        f'<div class="figs"><div><b>{count("agent_run")}</b>Agent 執行次數，共 {spent:.0f} 秒</div><div><b>{count("returned_for_rework")}</b>退回重做</div>'
         f'<div><b>{count("escalated_to_hr")}</b>轉交 HR</div><div class="man"><b>{count("human_decision")}</b>人工決策</div></div>'
     )
     ui.show(ui.timeline(rows))
@@ -334,6 +341,29 @@ def show_protocols(rows: list[dict[str, Any]]) -> None:
         with st.expander("查看 Agent Card"):
             name = st.selectbox("Agent", list(cards), format_func=lambda n: ui.AGENT[n], key="card")
             st.json(cards[name], expanded=2)
+
+
+def show_demographics(state: dict[str, Any]) -> None:
+    """案件結束後才登記，而且只進統計：做決定的人和 AI 都看不到。"""
+    case_id = state["case_id"]
+    st.write("候選人自願提供的性別與年齡層，只用來檢查各族群的通過率有沒有明顯落差，結果在「監督紀錄」頁。")
+    st.caption("這些資料不會交給 AI，不會出現在評估畫面，也不寫入稽核日誌；刪除案件時一併刪除。候選人沒有提供就留白。")
+    saved = {d["candidate_id"]: d for d in list_demographics(case_id)}
+    pick = lambda x: x or "未提供"  # noqa: E731
+    with st.form(f"demo-{case_id}"):
+        answers = {}
+        for cid in sorted(state.get("resumes", {})):
+            name, a, b = st.columns([1, 2, 2], vertical_alignment="bottom")
+            name.markdown(f"**{cid}**")
+            old = saved.get(cid, {})
+            answers[cid] = (
+                a.selectbox("性別", ["", *GENDERS], ["", *GENDERS].index(old.get("gender", "")), format_func=pick, key=f"sex-{case_id}-{cid}"),
+                b.selectbox("年齡層", ["", *AGE_BANDS], ["", *AGE_BANDS].index(old.get("age_band", "")), format_func=pick, key=f"age-{case_id}-{cid}"),
+            )
+        if st.form_submit_button("儲存"):
+            for cid, (gender, age) in answers.items():
+                set_demographics(case_id, cid, gender, age)
+            st.success("已儲存")
 
 
 def show_results(state: dict[str, Any], rows: list[dict[str, Any]], finished: bool) -> None:
@@ -391,11 +421,20 @@ def show_results(state: dict[str, Any], rows: list[dict[str, Any]], finished: bo
                     "匯出表格（CSV）", docs.export_csv(state, done), f"{state['case_id']}-result.csv", "text/csv",
                     icon=":material/table:", on_click="ignore", help="供 Excel 或人資系統匯入；含履歷檔名，請留意個資",
                 )
+            st.markdown("**給候選人的說明**")
+            st.caption("說明 AI 做了什麼、參考了他說過的哪些話、決定由誰做。不含分數、合規疑慮與其他人的資料。")
+            with st.container(horizontal=True, vertical_alignment="bottom"):
+                who = st.selectbox("候選人", list(done), key=f"explain-{state['case_id']}", label_visibility="collapsed")
+                st.download_button(
+                    f"下載 {who} 的說明", docs.candidate_summary(who, state, done[who]), f"{state['case_id']}-{who}-explanation.html", "text/html",
+                    icon=":material/person:", on_click="ignore",
+                )
 
     tabs = [
         ("職缺", jd, jd_tab), ("履歷分析", by("screening"), screening_tab), ("題庫", by("plan"), plan_tab),
         ("面試紀錄", by("record"), record_tab), ("評估", by("evaluation"), evaluation_tab),
         ("候選人意見", finished and not state.get("aborted"), lambda: show_reviews(state)),
+        ("稽核用統計", finished and not state.get("aborted"), lambda: show_demographics(state)),
         ("協定紀錄", any(r["event"] == "agent_run" for r in rows), lambda: show_protocols(rows)),
         ("稽核日誌", rows, lambda: show_audit(rows)),
     ]
@@ -410,7 +449,7 @@ def show_results(state: dict[str, Any], rows: list[dict[str, Any]], finished: bo
 def page_case(case_id: str) -> None:
     state, gate = system.state(case_id), system.pending(case_id)
     rows = read_audit(case_id)
-    left, right = st.columns([5, 1], vertical_alignment="bottom")
+    left, right = st.columns([4, 1], vertical_alignment="bottom")
     left.title(state.get("artifacts", {}).get(JD, {}).get("title") or "招募案")
     with right:
         delete_control(case_id)
@@ -439,11 +478,12 @@ def page_case(case_id: str) -> None:
 
 
 def show_data(state: dict[str, Any], rows: list[dict[str, Any]], finished: bool) -> None:
-    main, side = st.columns([3, 1], gap="large")
-    with side:
-        show_side(state, rows)
+    with st.container(key="casedata"):  # 視窗較窄時，側欄改排到下方（見 APP_CSS）
+        main, side = st.columns([3, 1], gap="large")
     with main:
         show_results(state, rows, finished)
+    with side:
+        show_side(state, rows)
 
 
 def show_task(case_id: str, gate: dict[str, Any], state: dict[str, Any], rows: list[dict[str, Any]]) -> None:
@@ -459,10 +499,19 @@ def show_task(case_id: str, gate: dict[str, Any], state: dict[str, Any], rows: l
     with right:
         panel = st.container(border=True, key="decide")
     panel.markdown("#### 你的決定")
+    who = panel.text_input(
+        "你的代號（必填）", st.session_state.get("who", ""), key=f"who-{case_id}-{gate['gate']}", max_chars=40, placeholder="例如：HR-01",
+        help="會寫進稽核日誌，日後才查得到這個決定是誰做的。請用代號或員工編號，不要填身分證字號等個資。",
+    ).strip()
+    st.session_state.who = who
     for e in gate["errors"]:
         panel.error(e)
 
     def submit(response: dict[str, Any]) -> None:
+        if not who:
+            st.error("請先在上方填寫你的代號。")
+            return
+        response = {**response, "_reviewer": who}
         with st.spinner(NEXT.get(gate["gate"], "AI 正在處理") + "，可能需要一分鐘，請不要關閉頁面…"):
             following = system.resume(case_id, response)
         if not (following and following["errors"]):
@@ -484,6 +533,19 @@ def new_work(case_id: str, before: list[dict[str, Any]]) -> str:
 
 
 # ── 監督紀錄 ──────────────────────────────────────────────────────────
+def demographic_outcomes() -> list[dict[str, Any]]:
+    """把自願提供的統計資料和已結束案件的結果配在一起。"""
+    out, states = [], {}
+    for d in list_demographics():
+        case = d["case_id"]
+        if case not in states:
+            states[case] = None if system.pending(case) else system.state(case)
+        if state := states[case]:
+            done = final_decisions(state).get(d["candidate_id"], {})
+            out.append({**d, "invited": d["candidate_id"] in state.get("selected", []), "hired": done.get("decision") == "hire"})
+    return out
+
+
 def page_oversight() -> None:
     s, check = summarize(read_all_audit()), verify_audit()
     st.title("監督紀錄")
@@ -515,7 +577,7 @@ def page_oversight() -> None:
             ui.show(ui.table(["你和 AI 的差距", "項目數"], [["相同", str(b["same"])], ["差 1 分", str(b["near"])], ["差 2 分以上", str(b["far"])]]))
             st.caption(f"共 {b['n']} 項，平均差 {b['mean']:.1f} 分。這反映的是看法差異，不代表誰對誰錯。")
         else:
-            st.write("還沒有資料。在「檢查 AI 的評分」打開「先自己評分，再看 AI 的分數」，就會開始記錄。")
+            st.write("還沒有資料。在「檢查 AI 的評分」先填好自己的評分並鎖定，就會開始記錄。")
         st.subheader("合規疑慮的處理結果")
         ui.show(ui.table(["結果", "件數"], [[label, str(s["concerns"][key])] for key, label in ui.CONCERN.items()]))
     with right:
@@ -524,7 +586,39 @@ def page_oversight() -> None:
         st.subheader("候選人意見")
         r = s["reviews"]
         ui.show(ui.table(["項目", "件數"], [["收到", str(r["opened"])], ["已回覆", str(r["closed"])], ["回覆後更改決定", str(r["changed"])]]))
-    st.caption("統計來自稽核日誌，已刪除的案件仍會計入。")
+    st.subheader("處理時間")
+    secs = lambda x: "尚無資料" if x is None else f"{x:.1f} 秒" if x < 10 else f"{x:.0f} 秒" if x < 120 else f"{x / 60:.1f} 分鐘"  # noqa: E731
+    t, a = s["review_time"], s["ai_seconds"]
+    ui.show(ui.table(["項目", "數值"], [
+        [f"AI 處理一個案件（{a['cases']} 個案件的平均）", secs(a["mean"])],
+        [f"人送出一次決定（{t['n']} 次的中位數）", secs(t["median"])],
+        [f"不到 {QUICK} 秒就送出的決定", str(t["quick"])],
+    ]))
+    st.caption("人的時間從上一步完成算到送出，包含離開座位的時間。要知道省下多少工時，需另外計時人工處理同一批履歷再比較。")
+
+    st.subheader("各族群的通過率")
+    groups = selection_rates(demographic_outcomes())
+    if not groups:
+        st.write("還沒有資料。案件結束後，可在案件的「稽核用統計」分頁登記候選人自願提供的性別與年齡層。")
+    pct = lambda x: f"{x:.0%}"  # noqa: E731
+
+
+    def ratio(x: float | None, small: bool) -> str:
+        if x is None:
+            return '<span class="mute">不適用</span>'
+        return ui.tag(f"{x:.2f}", "man") if x < 0.8 and not small else f"{x:.2f}"  # 人數太少時不標示，避免把巧合當成警訊
+
+    for g in groups:
+        st.markdown(f"**{g['label']}**")
+        ui.show(ui.table(["族群", "人數", "邀請面試", "比值", "錄用", "比值"], [
+            [ui.esc(r["group"]), str(r["n"]), pct(r["invited"]), ratio(r["invited_ratio"], g["small"]), pct(r["hired"]), ratio(r["hired_ratio"], g["small"])]
+            for r in g["rows"]
+        ]))
+        if g["small"]:
+            st.caption(f"有族群不到 {MIN_GROUP} 人，差異可能只是巧合，還不能用來下結論。")
+    if groups:
+        st.caption("比值是和通過率最高的族群相比；低於 0.80 時值得回頭檢查，但不代表一定有歧視。只統計已結束、且候選人自願提供資料的案件。")
+    st.caption("除了族群通過率，其餘統計來自稽核日誌，已刪除的案件仍會計入。")
 
 
 # ── 導覽 ──────────────────────────────────────────────────────────────
@@ -549,7 +643,7 @@ with st.sidebar:
         current = page == "case" and c["case_id"] == case_id
         step = system.pending(c["case_id"])
         if st.button(
-            f"{case_name(c, system.state(c['case_id']))}　{ui.when(c['created_at'])}", key=f"nav-{c['case_id']}",
+            f"{case_name(c, system.state(c['case_id']))}　{ui.when(c['created_at'])}　{c['case_id'][-4:]}", key=f"nav-{c['case_id']}",
             icon=":material/pending_actions:" if step else ":material/check_circle:",
             help=f"{GATES[step['gate']].title if step else '已結束'}（{c['case_id']}）",
             width="stretch", type="secondary" if current else "tertiary",

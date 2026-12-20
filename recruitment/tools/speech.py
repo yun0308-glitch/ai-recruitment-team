@@ -1,4 +1,4 @@
-"""面試逐字稿處理：文字稿解析，以及選用的 Whisper 語音轉文字。"""
+"""面試逐字稿處理：文字稿與會議字幕檔解析，以及選用的 Whisper 語音轉文字。"""
 from __future__ import annotations
 
 import math
@@ -41,10 +41,78 @@ def _finalize(segments: list[dict[str, Any]], min_confidence: float) -> dict[str
     return {"turns": turns, "doubts": doubts}
 
 
-def parse_transcript(text: str, min_confidence: float = 0.7) -> dict[str, Any]:
-    """解析「面試官：…／候選人：…」格式，可用「候選人（信心0.45）：」標示信心值。"""
+# ── 會議軟體匯出的逐字稿（Teams、Zoom、Meet）─────────────────────────────
+_CUE = re.compile(r"^\s*(?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3}\s*-->")
+_VOICE = re.compile(r"^<v\s+([^>]+)>(.*?)(?:</v>)?$")
+_NAMED = re.compile(r"^(?P<who>[^\s:：，。、,.!?！？「」()（）\[\]<>]{1,20}(?:[ \u3000][^\s:：，。、,.!?！？]{1,20})?)\s*[:：]\s*(?P<text>\S.*)$")
+_ROLE = {"interviewer": "面試官", "candidate": "候選人", "unknown": "未知"}
+
+
+def _lines(text: str) -> tuple[list[str], bool]:
+    """去掉字幕檔的標頭、序號與時間，並把 <v 名字> 轉成「名字：」。回傳 (各行, 是否為字幕檔)。"""
+    raw = [ln.strip() for ln in text.splitlines()]
+    if not any(_CUE.match(ln) for ln in raw):
+        return [ln for ln in text.splitlines()], False
+    out = []
+    for ln in raw:
+        if not ln or _CUE.match(ln) or ln.isdigit() or ln.upper().startswith(("WEBVTT", "NOTE")):
+            continue
+        if m := _VOICE.match(ln):
+            ln = f"{m[1].strip()}：{m[2].strip()}"
+        out.append(re.sub(r"</?[a-zA-Z][^>]*>", "", ln))
+    return out, True
+
+
+def _speakers(lines: list[str], subtitle: bool) -> list[str]:
+    """以姓名標示的發言者。已使用「面試官／候選人」標示時回傳空清單。"""
+    if any(_LINE.match(ln) for ln in lines):
+        return []
+    seen: dict[str, int] = {}
+    for ln in lines:
+        if m := _NAMED.match(ln.strip()):
+            seen[m["who"]] = seen.get(m["who"], 0) + 1
+    # 一般文字稿裡只出現一次的「某某：」多半是內文（例如「我的做法是：」），不當成發言者
+    return [who for who, n in seen.items() if subtitle or n >= 2]
+
+
+def list_speakers(text: str) -> list[str]:
+    """逐字稿裡的發言者姓名，供使用者指定誰是面試官。"""
+    lines, subtitle = _lines(strip_injection(text)[0])
+    return _speakers(lines, subtitle)
+
+
+def _normalize(text: str, interviewers: list[str] | None) -> str:
+    """把姓名標示改成「面試官：／候選人：」，並遮蔽內文中出現的發言者姓名。
+
+    沒有指定誰是面試官時，一律標為未知交給人工確認，不猜測。
+    """
+    lines, subtitle = _lines(text)
+    names = _speakers(lines, subtitle)
+    if not names:
+        return "\n".join(lines)
+    asked = {n.strip() for n in interviewers or []}
+    out = []
+    for ln in lines:
+        m = _NAMED.match(ln.strip())
+        body = m["text"] if m and m["who"] in names else ln
+        for n in sorted(names, key=len, reverse=True):
+            if len(n) >= 2:
+                body = body.replace(n, "[已遮蔽:姓名]")
+        if m and m["who"] in names:
+            role = "unknown" if not asked else "interviewer" if m["who"] in asked else "candidate"
+            out.append(f"{_ROLE[role]}：{body}")
+        else:
+            out.append(body)
+    return "\n".join(out)
+
+
+def parse_transcript(text: str, min_confidence: float = 0.7, interviewers: list[str] | None = None) -> dict[str, Any]:
+    """解析逐字稿。每行以「面試官：／候選人：」開頭，可用「候選人（信心0.45）：」標示信心值；
+
+    也接受會議軟體匯出的字幕檔或「姓名：內容」格式，此時以 interviewers 指定哪些名字是面試官。
+    """
     text, flags = strip_injection(text)
-    text = redact_pii(text)["text"]
+    text = redact_pii(_normalize(text, interviewers))["text"]
     segments: list[dict[str, Any]] = []
     for line in text.splitlines():
         if not line.strip():

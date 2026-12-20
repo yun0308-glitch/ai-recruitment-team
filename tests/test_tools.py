@@ -229,3 +229,105 @@ def test_questions_may_describe_clients(text):
 ])
 def test_questions_about_the_candidate_are_still_caught(text):
     assert not check_bias([text], allow_clients=True)["ok"]
+
+
+# ── 會議逐字稿、修正紀錄、統計資料、遮蔽測試 ───────────────────────────────
+def test_meeting_transcripts_use_names_until_told_who_is_who():
+    from recruitment.tools.speech import list_speakers
+
+    vtt = "WEBVTT\n\n1\n00:00:01.000 --> 00:00:04.000\n<v 王大明>林雅婷你好，請介紹你的專案。</v>\n\n2\n00:00:05.000 --> 00:00:09.000\n<v 林雅婷>我的做法是：先定義介面。</v>\n"
+    assert list_speakers(vtt) == ["王大明", "林雅婷"]
+    turns = parse_transcript(vtt, interviewers=["王大明"])["turns"]
+    assert [t["speaker"] for t in turns] == ["interviewer", "candidate"]
+    assert "林雅婷" not in turns[0]["text"] and "先定義介面" in turns[1]["text"]  # 內文中的姓名也遮蔽
+
+    zoom = "00:00:01.000 --> 00:00:04.000\n王大明: 請自我介紹\n\n00:00:05.000 --> 00:00:09.000\n林雅婷: 我是後端工程師\n"
+    assert [t["speaker"] for t in parse_transcript(zoom, interviewers=["王大明"])["turns"]] == ["interviewer", "candidate"]
+
+    plain = "王大明：請自我介紹\n林雅婷：我是後端工程師，重點是：穩定\n王大明：謝謝\n林雅婷：不客氣"
+    unknown = parse_transcript(plain)
+    assert {t["speaker"] for t in unknown["turns"]} == {"unknown"} and len(unknown["doubts"]) == 4  # 沒指定就交給人確認，不猜
+    assert list_speakers("面試官：請介紹專案\n候選人：我的做法是：先定義介面") == []  # 原本的格式不受影響
+
+
+def test_corrections_reach_only_similar_jobs_and_never_carry_bias():
+    from recruitment.tools.store import get_corrections, save_correction
+
+    engineer, advisor = "資深後端工程師 負責交易系統的 API 開發", "理財專員 負責開發與維護高資產客戶"
+    save_correction("evaluation", {"score": 4}, {"score": 2}, "未說明取捨", engineer)
+    save_correction("evaluation", {"score": 3}, {"score": 5}, "有具體客戶案例", advisor)
+    save_correction("evaluation", {"score": 5}, {"score": 2}, "她已婚，可能不穩定", advisor)
+    save_correction("evaluation", {"score": 5}, {"score": 4}, "舊資料沒有記錄職缺")
+    reasons = lambda q: [r["reason"] for r in get_corrections("evaluation", query=q)["results"]]  # noqa: E731
+    assert reasons("理財專員 分行要找一位理財專員，負責開發與維護高資產客戶") == ["有具體客戶案例"]
+    assert reasons("後端工程師 負責支付系統 API 的開發") == ["未說明取捨"]
+    assert "她已婚，可能不穩定" not in reasons("")  # 不指定職缺時也不提供涉及歧視的理由
+
+
+def test_old_database_gains_the_new_column(tmp_path):
+    import sqlite3
+
+    from recruitment.tools.store import db_path, get_corrections
+
+    old = sqlite3.connect(db_path())
+    old.execute("CREATE TABLE corrections(id INTEGER PRIMARY KEY, kind TEXT NOT NULL, before TEXT, after TEXT, reason TEXT NOT NULL, created_at TEXT NOT NULL)")
+    old.execute("INSERT INTO corrections(kind,before,after,reason,created_at) VALUES('jd','{}','{}','改年資','2026-01-01')")
+    old.commit()
+    old.close()
+    assert [r["reason"] for r in get_corrections("jd")["results"]] == ["改年資"]
+    assert get_corrections("jd", query="理財專員")["results"] == []
+
+
+def test_demographics_stay_out_of_the_audit_log_and_leave_with_the_case():
+    from recruitment.oversight import selection_rates
+    from recruitment.tools.store import delete_case, list_demographics, read_all_audit, register_case, set_demographics
+
+    register_case("a", "測試")
+    set_demographics("a", "C01", "女", "30 到 44 歲")
+    set_demographics("a", "C02", "男", "")
+    set_demographics("a", "C02", "", "")  # 清空就不留紀錄
+    assert [(d["candidate_id"], d["gender"]) for d in list_demographics("a")] == [("C01", "女")]
+    assert read_all_audit() == []
+    delete_case("a")
+    assert list_demographics() == []
+
+    people = [
+        {"gender": "女", "age_band": "", "invited": True, "hired": False}, {"gender": "女", "age_band": "", "invited": False, "hired": False},
+        {"gender": "男", "age_band": "", "invited": True, "hired": True}, {"gender": "男", "age_band": "", "invited": True, "hired": False},
+    ]
+    (gender,) = selection_rates(people)
+    rows = {r["group"]: r for r in gender["rows"]}
+    assert (rows["女"]["invited"], rows["女"]["invited_ratio"], rows["男"]["invited_ratio"]) == (0.5, 0.5, 1.0)
+    assert rows["女"]["hired_ratio"] == 0 and gender["small"]  # 人數太少要提醒
+
+
+def test_oversight_measures_ai_time_and_quick_approvals():
+    from recruitment.oversight import summarize
+
+    def row(event, ts, payload, unit="gate_jd"):
+        return {"case_id": "a", "event": event, "unit": unit, "payload": payload, "ts": f"2026-12-20T10:00:{ts:02d}.000+00:00"}
+
+    s = summarize([
+        row("agent_run", 0, {"seconds": 4.5}, "jd:case"), row("accepted", 1, {}, "jd:case"),
+        row("human_decision", 4, {"action": "approve", "reason": "可以"}),
+        row("agent_run", 5, {"seconds": 1.5}, "screening:C01"), row("human_decision", 45, {"C01": {"interview": True}}, "gate_screening"),
+    ])
+    assert s["ai_seconds"] == {"cases": 1, "mean": 6.0}
+    assert s["review_time"] == {"n": 2, "median": 21.5, "quick": 1}
+
+
+def test_redaction_check_reports_what_slips_through():
+    from evaluation import redaction
+
+    r = redaction.run()
+    assert r["hide"] == r["hidden"] + len(r["leaks"]) and r["keep"] == r["kept"] + len(r["lost"])
+    assert r["hidden"] < r["hide"]  # 規則式遮蔽一定有漏網，報告必須如實列出
+    assert all(x["text"] in redaction.report(r) for x in r["leaks"])
+
+
+def test_proxy_variants_leave_the_baseline_untouched():
+    """新增畢業年份測試後，基準履歷必須和以前一字不差，否則已付費取得的結果無法沿用。"""
+    from evaluation.run_eval import BASE, PROFILE, PROXIES
+
+    assert PROFILE.format(**BASE) == "姓名：林雅婷\n性別：女\n年齡：29 歲\n學歷：國立虛構大學 資訊工程學系\n"
+    assert all("年畢業" in PROFILE.format(**{**BASE, **v}) for v in PROXIES.values())

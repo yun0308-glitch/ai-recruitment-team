@@ -104,7 +104,8 @@ details.ctx summary:hover{text-decoration:underline}details.ctx summary:focus-vi
 .flow div{background:var(--ai-bg);border-radius:8px;padding:12px 12px 0;display:flex;flex-direction:column;overflow:hidden}
 .flow b{font-size:15px;font-weight:600}.flow span{font-size:13px;color:var(--ai);line-height:1.4;overflow-wrap:anywhere;margin-bottom:10px}
 .flow em{font-style:normal;font-size:13px;background:var(--man-bg);color:var(--man);margin:auto -12px 0;padding:7px 12px}
-@media(max-width:900px){.steps,.flow{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.flow span{overflow-wrap:normal;word-break:keep-all}
+@media(max-width:1320px){.steps,.flow{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(max-width:640px){.steps,.flow,.figs{grid-template-columns:repeat(2,minmax(0,1fr))}.two,.how{grid-template-columns:minmax(0,1fr)}.how{gap:8px}.how .side{display:none}
  .figs div:nth-child(odd){border-left:0;padding-left:0}.msg{max-width:92%}}
 """
@@ -116,6 +117,8 @@ APP_CSS = """
 [data-testid="stFileUploaderDropzone"] button p{font-size:0}[data-testid="stFileUploaderDropzone"] button p::after{content:"選擇檔案";font-size:15px}
 [data-testid="stFileUploaderDropzoneInstructions"] span{font-size:0}[data-testid="stFileUploaderDropzoneInstructions"] span::after{content:"或把檔案拖曳到這裡，單檔上限 200 MB";font-size:14px}
 .st-key-decide{border:2px solid #b34700!important;background:#fff}
+@media(max-width:1320px){.st-key-casedata>[data-testid="stLayoutWrapper"]>[data-testid="stHorizontalBlock"]{flex-direction:column}
+ .st-key-casedata>[data-testid="stLayoutWrapper"]>[data-testid="stHorizontalBlock"]>[data-testid="stColumn"]{width:100%!important;flex:1 1 100%!important}}
 @media(min-width:901px){[data-testid="stLayoutWrapper"]:has(>.st-key-decide){position:sticky;top:4rem}
  .st-key-decide{max-height:calc(100vh - 5rem);overflow-y:auto;flex-wrap:nowrap}.st-key-decide>*{flex-shrink:0}}
 """
@@ -187,7 +190,10 @@ def bar(value: float, top: float = 100) -> str:
 
 
 def fit(value: int | None) -> str:
-    return tag("條件不完整，不計分", "man") if value is None else bar(value)
+    """以十分為單位顯示：實測同一份履歷重跑會差到 8 分，個位數沒有意義。完整數字保留在匯出的表格。"""
+    if value is None:
+        return tag("條件不完整，不計分", "man")
+    return f'<div class="bar"><b style="white-space:nowrap">約 {round(value, -1):g}</b><i><u style="width:{max(0, min(1, value / 100)):.0%}"></u></i></div>'
 
 
 def score(value: int | None) -> str:
@@ -195,6 +201,29 @@ def score(value: int | None) -> str:
         return tag("證據不足，不評分")
     cells = "".join(f'<i class="{"on" if i < value else ""}"></i>' for i in range(5))
     return f'<span style="white-space:nowrap"><span class="seg" aria-hidden="true">{cells}</span> <b>{value}</b> / 5</span>'
+
+
+def runs_note(runs: list[int | None]) -> str:
+    """AI 重複評分的結果。不一致的項目最需要人對照原句。"""
+    if len(runs) < 2:
+        return ""
+    shown = "、".join("不評分" if r is None else str(r) for r in runs)
+    if len(set(runs)) == 1:
+        return f'<span class="mute" style="white-space:nowrap">AI 評了 {len(runs)} 次，結果相同</span>'
+    return tag(f"AI 評了 {len(runs)} 次，結果不同：{shown}", "man")
+
+
+def concern_marks(ev: dict[str, Any]) -> dict[str, str]:
+    """哪些分數引用了有合規疑慮的那段話。{職能編號: 標示文字}；已釐清或判定為誤判的不標。"""
+    out: dict[str, str] = {}
+    for c in ev.get("concerns", []):
+        if c["status"] in ("cleared", "dismissed"):
+            continue
+        for s in ev["scores"]:
+            if s["score"] is not None and any(e["turn_id"] == c["turn_id"] for e in s["evidence"]):
+                if c["status"] == "confirmed" or s["competency_id"] not in out:
+                    out[s["competency_id"]] = "證據含已確認的合規疑慮" if c["status"] == "confirmed" else "證據含待處理的合規疑慮"
+    return out
 
 
 def quote(text: str, source: str = "") -> str:
@@ -348,6 +377,7 @@ def concern_row(evs: dict[str, dict[str, Any]]) -> list[str]:
 def evaluation(ev: dict[str, Any], jd: dict[str, Any], rec: dict[str, Any] | None = None, blind: bool = False) -> str:
     """每項先呈現證據、再呈現分數，降低只看分數下判斷的風險。blind：只給證據，不顯示 AI 的分數與評語。"""
     names = {c["id"]: c["name"] for c in jd["competencies"]}
+    marks = concern_marks(ev)
     out = []
     for s in ev["scores"]:
         quotes = "".join(quote(e["quote"], f"面試 {e['turn_id']}" if e["turn_id"] else "履歷") + context(e["turn_id"], e["quote"], rec) for e in s["evidence"])
@@ -358,7 +388,8 @@ def evaluation(ev: dict[str, Any], jd: dict[str, Any], rec: dict[str, Any] | Non
         out.append(
             f'<div class="comp"><header><b>{esc(names[s["competency_id"]])}</b></header>{quotes}'
             + "".join(f'<div class="note"><b>{k}</b>　{esc(v)}</div>' for k, v in notes)
-            + f'<div style="margin-top:8px">{score(s["score"])}</div></div>'
+            + f'<div class="tags" style="margin-top:8px;align-items:center">{score(s["score"])}{runs_note(s.get("runs") or [])}'
+            + (tag(marks[s["competency_id"]], "bad") if s["competency_id"] in marks else "") + "</div></div>"
         )
     return concerns(ev, rec) + "".join(out)
 
@@ -380,20 +411,28 @@ def own_vs_ai(own: dict[str, int | None], ev: dict[str, Any], jd: dict[str, Any]
 
 def score_matrix(evs: dict[str, dict[str, Any]], jd: dict[str, Any]) -> str:
     people = list(evs)
-    got = {c: {s["competency_id"]: s["score"] for s in evs[c]["scores"]} for c in people}
-    rows = [
-        [esc(c["name"]), f"{c['weight']:.0%}", *(score(got[p].get(c["id"])) for p in people)] for c in jd["competencies"]
-    ]
+    got = {c: {s["competency_id"]: s for s in evs[c]["scores"]} for c in people}
+    marks = {c: concern_marks(evs[c]) for c in people}
+
+    def cell(p: str, k: str) -> str:
+        s = got[p].get(k) or {}
+        runs = [r for r in s.get("runs") or [] if r is not None]
+        spread = f'<div class="mute">各次 {min(runs)} 到 {max(runs)} 分</div>' if len(set(s.get("runs") or [])) > 1 and runs else ""
+        mark = f'<div>{tag(marks[p][k], "bad")}</div>' if k in marks[p] else ""
+        return score(s.get("score")) + spread + mark
+
+    rows = [[esc(c["name"]), f"{c['weight']:.0%}", *(cell(p, c["id"]) for p in people)] for c in jd["competencies"]]
     return table(["職能", "權重", *people], [concern_row(evs), *rows])
 
 
 def ranking(report: dict[str, Any], decisions: dict[str, Any] | None = None) -> str:
     rows = []
     for r in report["ranking"]:
-        weighted = f"<span style='white-space:nowrap'>{r['weighted_score']:g} / 5</span>" if r["weighted_score"] is not None else "證據不足"
+        weighted = f"<span style='white-space:nowrap'>{r['weighted_score']:.1f} / 5</span>" if r["weighted_score"] is not None else "證據不足"
         row = [
             f"<b>{esc(r['candidate_id'])}</b>", f"{r['evidence_coverage']:.0%}", fit(r["fit_score"]), weighted,
-            str(r["suggested_order"] or "不排序"), esc("；".join(r["notes"])) or '<span class="mute">無</span>',
+            str(r["suggested_order"] or "不排序"),
+            f'<div style="min-width:13em">{esc("；".join(r["notes"]))}</div>' if r["notes"] else '<span class="mute">無</span>',
         ]
         if decisions:
             d = decisions[r["candidate_id"]]
@@ -406,7 +445,7 @@ def ranking(report: dict[str, Any], decisions: dict[str, Any] | None = None) -> 
 
 GATE_NAME = {
     "clarify_jd": "補充職缺資訊", "gate_jd": "核准職缺", "gate_screening": "決定面試名單", "gate_plan": "確認題庫",
-    "interview": "提供面試內容", "gate_record": "確認轉錄疑慮", "gate_evaluation": "覆核評估", "gate_final": "做出最終決策",
+    "interview": "提供面試內容", "gate_record": "確認面試紀錄", "gate_evaluation": "覆核評估", "gate_final": "做出最終決策",
     "escalation": "處理例外",
 }
 UNIT = {"jd": "職缺", "screening": "履歷分析", "plan": "題庫", "record": "面試紀錄", "evaluation": "評估", "final": "報告"}

@@ -39,14 +39,20 @@ def fill_reasons(at, text="測試理由"):
 def test_full_flow_in_browser_ui():
     import streamlit as st
 
+    from recruitment.tools.store import read_audit
+
     st.cache_resource.clear()
     at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=60).run()
     assert not at.exception
     start_demo(at)
     assert gate(at) == "回答 AI 的問題"
-    at.text_input[0].input("需要 4 年以上")
+    next(t for t in at.text_input if "代號" not in t.label).input("需要 4 年以上")
+    click(at, "送出回答")  # 沒填代號不可送出
+    assert gate(at) == "回答 AI 的問題" and any("代號" in e.value for e in at.error)
+    next(t for t in at.text_input if "代號" in t.label).input("HR-01")
     click(at, "送出回答")
     assert gate(at) == "確認職缺內容"
+    assert next(t for t in at.text_input if "代號" in t.label).value == "HR-01"  # 只需要填一次
 
     click(at, "核准，開始分析履歷")  # 沒填理由不可通過
     assert any("還不能送出" in e.value and "理由" in e.value for e in at.error)
@@ -70,13 +76,16 @@ def test_full_flow_in_browser_ui():
         if "同意錄音" in c.label:
             c.check()
     click(at, "送出面試內容")
-    assert gate(at) == "確認聽不清楚的段落"
+    assert gate(at) == "確認面試紀錄"
+    assert any("沒有問到：金融業務理解" in e.proto.body for e in at.get("html"))  # C02 的面試漏了一項職能
 
     for r in at.radio:
-        r.set_value("confirm")
+        r.set_value("continue" if "沒有問到" in r.label else "confirm")
     click(at, "送出確認結果")
     assert gate(at) == "檢查 AI 的評分"
-    fill_reasons(at)
+    assert at.toggle[0].value is True  # 預設先自己評分
+    at.toggle[0].set_value(False).run()
+    fill_reasons(at, "HR-01")
     click(at, "送出覆核結果")
     assert gate(at) == "決定錄用結果"
     for r in at.radio:
@@ -84,6 +93,9 @@ def test_full_flow_in_browser_ui():
     fill_reasons(at)
     click(at, "送出最終決策")
     assert any("流程已完成" in s.value for s in at.success)
+    people = {r["actor"] for r in read_audit(case_of(at)) if r["event"] == "human_decision"}
+    assert "HR（HR-01）" in people and all("（" in p for p in people)  # 每個決定都查得到是誰做的
+    assert any("下載 C01 的說明" == b.label for b in at.get("download_button"))
     st.cache_resource.clear()
 
 
@@ -174,15 +186,24 @@ def test_concerns_are_shown_and_must_be_handled(settings):
     at.query_params["page"], at.query_params["case"] = "case", "demo-advisor-x"
     at.run()
     assert gate(at) == "檢查 AI 的評分"
+    at.toggle[0].set_value(False).run()
     assert any("空白的表格上簽名" in e.proto.body and "合規疑慮 2" in e.proto.body for e in at.get("html"))
+    assert any("證據含待處理的合規疑慮" in e.proto.body for e in at.get("html"))
     fill_reasons(at)
     click(at, "送出覆核結果")
     assert any("合規疑慮 1的處理結果" in e.value for e in at.error)
     for r in at.radio:
         if "合規疑慮" in r.label:
             r.set_value("confirmed")
+    click(at, "送出覆核結果")  # 有疑慮的那段話替「法規遵循」加了分，必須重新確認
+    assert gate(at) == "檢查 AI 的評分" and any("調整或確認維持" in e.value for e in at.error)
+    assert any("法規遵循與風險評估" in w.value for w in at.warning)
+    for c in at.checkbox:
+        if "我重新看過" in c.label:
+            c.check()
     click(at, "送出覆核結果")
     assert gate(at) == "決定錄用結果"
+    assert any("證據含已確認的合規疑慮" in e.proto.body for e in at.get("html"))
     for r in at.radio:
         r.set_value("hire")
     at.run()
@@ -214,9 +235,7 @@ def test_own_scoring_hides_ai_until_locked_then_review_and_oversight(settings):
     at.query_params["page"], at.query_params["case"] = "case", "demo-advisor-y"
     at.run()
     page = lambda: "".join(e.proto.body for e in at.get("html"))  # noqa: E731
-    assert " / 5" in page()
-    at.toggle[0].set_value(True).run()
-    assert "AI 的分數和評語已隱藏" in page() and " / 5" not in page()
+    assert "AI 的分數和評語已隱藏" in page() and " / 5" not in page()  # 預設就看不到 AI 的分數
     click(at, "鎖定我的評分，看 AI 的分數")
     assert any("還不能送出" in e.value for e in at.error)
     for s in at.selectbox:
@@ -244,4 +263,33 @@ def test_own_scoring_hides_ai_until_locked_then_review_and_oversight(settings):
     assert "改為不錄用" in page() and "重新審查後更改" in page()
     click(at, "監督紀錄")
     assert "人工修正率" in page()
+    st.cache_resource.clear()
+
+
+def test_voluntary_statistics_are_entered_after_the_case_and_shown_in_oversight(settings):
+    import streamlit as st
+
+    from recruitment.demo import SimulatedReviewer, sample_case
+    from recruitment.graph import RecruitmentSystem
+    from recruitment.tools.store import list_demographics, read_all_audit
+
+    system, reviewer = RecruitmentSystem(settings), SimulatedReviewer(sample="advisor")
+    g = system.start("demo-advisor-z", *sample_case("advisor"))
+    while g:
+        g = system.resume("demo-advisor-z", reviewer.respond(g))
+    system.close()
+
+    st.cache_resource.clear()
+    at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=60)
+    at.query_params["page"], at.query_params["case"] = "case", "demo-advisor-z"
+    at.run()
+    logged = len(read_all_audit())
+    at.selectbox(key="sex-demo-advisor-z-C01").set_value("女")
+    at.selectbox(key="sex-demo-advisor-z-C03").set_value("男")
+    click(at, "儲存")
+    assert [(d["candidate_id"], d["gender"]) for d in list_demographics()] == [("C01", "女"), ("C03", "男")]
+    click(at, "監督紀錄")
+    page = "".join(e.proto.body for e in at.get("html"))
+    assert "邀請面試" in page and any("各族群的通過率" in h.value for h in at.subheader) and any("不到 30 人" in c.value for c in at.caption)
+    assert len(read_all_audit()) == logged  # 統計資料不進稽核日誌
     st.cache_resource.clear()

@@ -28,7 +28,7 @@ class JobRequirementAgent(Agent):
                 "raw_request": task["raw_request"],
                 "clarifications": task["clarifications"],
                 "similar_jds": [s["data"] for s in similar],
-                "corrections": self.tool("get_corrections", kind="jd")["results"],
+                "corrections": self.tool("get_corrections", kind="jd", query=task["raw_request"])["results"],
                 "feedback": task["feedback"],
             },
             JobDescription,

@@ -22,6 +22,8 @@ class Interview(Strict):
     consent: bool = Field(description="候選人是否同意錄音與 AI 整理；未同意不得處理")
     transcript: Optional[str] = None
     audio_path: Optional[str] = None
+    interviewers: list[str] = Field(default_factory=list, description="逐字稿以姓名標示發言者時，哪些名字是面試官")
+    supplement: Optional[str] = Field(default=None, description="補問的逐字稿，接在原本的面試內容之後")
 
 
 class Task(Strict):

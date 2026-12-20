@@ -56,7 +56,8 @@ def page_home() -> None:
         state, gate = system.state(c["case_id"]), system.pending(c["case_id"])
         cases.append({**c, "state": state, "gate": gate, "name": case_name(c, state)})
 
-    left, right = st.columns([3, 1], vertical_alignment="bottom")
+    with st.container(key="fit-home"):  # fit-*：按鈕那一欄不會被擠到比文字還窄（見 APP_CSS）
+        left, right = st.columns([3, 1], vertical_alignment="bottom")
     left.title("招募案總覽")
     if right.button("建立招募案", type="primary", icon=":material/add:", width="stretch", key="home-new"):
         go("new")
@@ -80,7 +81,7 @@ def page_home() -> None:
     if asks := [r for r in list_reviews() if not r["replied_at"] and r["case_id"] in names]:
         st.subheader("候選人意見待回覆")
     for r in asks:
-        with st.container(border=True):
+        with st.container(border=True, key=f"fit-ask-{r['id']}"):
             info, button = st.columns([8, 2], vertical_alignment="center")
             with info:
                 ui.show(f'<b>{ui.esc(names[r["case_id"]])}　{ui.esc(r["candidate_id"])}</b><div class="mute">{ui.when(r["created_at"])} 收到，{ui.esc(r["case_id"])}</div>')
@@ -106,7 +107,7 @@ def page_home() -> None:
 
 
 def case_row(c: dict[str, Any], tags: str, action: str) -> None:
-    with st.container(border=True):
+    with st.container(border=True, key=f"fit-row-{c['case_id']}"):
         info, progress, button = st.columns([5, 3, 2], vertical_alignment="center")
         n = len(c["state"].get("resumes", {}))
         with info:
@@ -144,7 +145,8 @@ def page_demo() -> None:
     st.title("示範資料")
     name = st.radio("選一個職缺", list(SAMPLES), format_func=lambda n: SAMPLES[n].title, horizontal=True, key="sample")
     sample, (request, resumes) = SAMPLES[name], sample_case(name)
-    left, right = st.columns([3, 1], vertical_alignment="center")
+    with st.container(key="fit-demo"):
+        left, right = st.columns([3, 1], vertical_alignment="center")
     left.write("這是一個虛構的招募案，人物和公司都不是真的。先看看內容，準備好再開始。")
     if right.button("用這份資料開始", type="primary", icon=":material/play_arrow:", width="stretch"):
         start_case(f"{sample.prefix}{uuid.uuid4().hex[:8]}", request, resumes)
@@ -449,7 +451,8 @@ def show_results(state: dict[str, Any], rows: list[dict[str, Any]], finished: bo
 def page_case(case_id: str) -> None:
     state, gate = system.state(case_id), system.pending(case_id)
     rows = read_audit(case_id)
-    left, right = st.columns([4, 1], vertical_alignment="bottom")
+    with st.container(key="fit-case"):
+        left, right = st.columns([4, 1], vertical_alignment="bottom")
     left.title(state.get("artifacts", {}).get(JD, {}).get("title") or "招募案")
     with right:
         delete_control(case_id)

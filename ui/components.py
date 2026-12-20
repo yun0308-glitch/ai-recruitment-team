@@ -117,6 +117,9 @@ APP_CSS = """
 [data-testid="stFileUploaderDropzone"] button p{font-size:0}[data-testid="stFileUploaderDropzone"] button p::after{content:"選擇檔案";font-size:15px}
 [data-testid="stFileUploaderDropzoneInstructions"] span{font-size:0}[data-testid="stFileUploaderDropzoneInstructions"] span::after{content:"或把檔案拖曳到這裡，單檔上限 200 MB";font-size:14px}
 .st-key-decide{border:2px solid #b34700!important;background:#fff}
+[class*="st-key-fit-"] [data-testid="stColumn"]:last-child{min-width:max-content;flex-shrink:0}
+@media(min-width:641px){[class*="st-key-fit-"] [data-testid="stHorizontalBlock"]{flex-wrap:nowrap}}
+.st-key-decide .stButton .stMarkdownEllipsis,.st-key-decide .stButton p{white-space:normal;overflow:visible;text-overflow:clip}
 @media(max-width:1320px){.st-key-casedata>[data-testid="stLayoutWrapper"]>[data-testid="stHorizontalBlock"]{flex-direction:column}
  .st-key-casedata>[data-testid="stLayoutWrapper"]>[data-testid="stHorizontalBlock"]>[data-testid="stColumn"]{width:100%!important;flex:1 1 100%!important}}
 @media(min-width:901px){[data-testid="stLayoutWrapper"]:has(>.st-key-decide){position:sticky;top:4rem}

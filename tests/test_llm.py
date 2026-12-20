@@ -8,7 +8,7 @@ import pytest
 from recruitment.errors import AgentError
 from recruitment.llm import ClaudeLLM
 from recruitment.schemas import (
-    AlignmentAnalysis, EvaluationReport, InterviewPlan, JobDescription, QualityVerdict, ScreeningAnalysis,
+    AlignmentAnalysis, ConcernReview, EvaluationAnalysis, InterviewPlan, JobDescription, QualityVerdict, ScreeningAnalysis,
 )
 
 
@@ -34,7 +34,7 @@ def reply(text, stop="end_turn"):
 
 
 @pytest.mark.parametrize(
-    "schema", [JobDescription, ScreeningAnalysis, InterviewPlan, AlignmentAnalysis, EvaluationReport, QualityVerdict]
+    "schema", [JobDescription, ScreeningAnalysis, InterviewPlan, AlignmentAnalysis, ConcernReview, EvaluationAnalysis, QualityVerdict]
 )
 def test_request_shape(monkeypatch, schema):
     seen = {}

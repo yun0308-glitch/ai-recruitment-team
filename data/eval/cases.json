@@ -291,21 +291,5 @@
     "C02": [
       "K4"
     ]
-  },
-  "expert_scores": {
-    "C01": {
-      "K1": null,
-      "K2": null,
-      "K3": null,
-      "K4": null,
-      "K5": null
-    },
-    "C02": {
-      "K1": null,
-      "K2": null,
-      "K3": null,
-      "K4": null,
-      "K5": null
-    }
   }
 }

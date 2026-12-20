@@ -1,8 +1,8 @@
-"""各人工關卡的表單。每個函式收 (view, key 前綴, state, submit)。"""
+"""各人工關卡的表單：左邊看資料，右邊做決定。"""
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, NamedTuple
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -10,10 +10,12 @@ import streamlit as st
 
 from recruitment.config import Settings
 from recruitment.coordinator import JD
-from recruitment.demo import SAMPLES
+from recruitment.demo import demo_of
 from recruitment.tools.checks import build_radar
+from recruitment.tools.skills import UNREAD
 
 from . import components as ui
+from . import documents as docs
 
 Submit = Callable[[dict[str, Any]], None]
 
@@ -39,8 +41,22 @@ def radar(jd: dict, ev: dict, key: str) -> None:
     st.plotly_chart(fig, key=key, width="stretch")
 
 
-def reason_input(label: str, key: str) -> str:
-    return st.text_input(f"{label}（必填）", key=key, placeholder="簡述判斷依據")
+def reason_input(label: str, key: str, example: str = "") -> str:
+    return st.text_input(f"{label}（必填）", key=key, placeholder=f"例如：{example}" if example else "簡述判斷依據")
+
+
+def finish(k: str, label: str, todo: list[str], send: Callable[[], None], ready: str = "都填好了，可以送出。") -> None:
+    """送出按鈕。還沒填完時直接在按鈕旁說明缺什麼，不用回頭找。"""
+    if st.button(label, type="primary", key=f"{k}-go", width="stretch"):
+        if todo:
+            st.error("還不能送出，請先完成：\n" + "\n".join(f"- {t}" for t in todo))
+        else:
+            send()
+    elif todo:
+        more = f"，以及其他 {len(todo) - 4} 項" if len(todo) > 4 else ""
+        st.caption(f"還有 {len(todo)} 項未填：{'、'.join(todo[:4])}{more}")
+    else:
+        st.caption(ready)
 
 
 def comp_names(state: dict[str, Any]) -> dict[str, str]:
@@ -55,237 +71,376 @@ def show_jd(jd: dict[str, Any]) -> None:
             ui.show(ui.rubric(c))
 
 
-def show_evaluation(ev: dict[str, Any], jd: dict[str, Any], key: str) -> None:
-    ui.show(ui.evaluation(ev, jd))
+def show_evaluation(ev: dict[str, Any], jd: dict[str, Any], key: str, rec: dict[str, Any] | None = None) -> None:
+    ui.show(ui.evaluation(ev, jd, rec))
     radar(jd, ev, key)
 
 
-def form_clarify_jd(v: dict, k: str, state: dict, submit: Submit) -> None:
-    with st.form(k):
-        answers = [st.text_input(q, key=f"{k}-{i}") for i, q in enumerate(v["questions"])]
-        if st.form_submit_button("送出回覆", type="primary"):
-            submit({"answers": answers})
+# 每個表單都把參考資料放進 left、需要填寫的放進 right
+def form_clarify_jd(v: dict, k: str, state: dict, submit: Submit, left: Any, right: Any) -> None:
+    with left:
+        st.markdown("**你提供的需求**")
+        ui.show(f'<blockquote class="q" style="white-space:pre-line">{ui.esc(state["raw_request"])}</blockquote>')
+        st.markdown("**AI 目前整理出的職缺草稿**")
+        ui.show(ui.jd_summary(state["artifacts"][JD]))
+    with right:
+        answers = [st.text_input(q, key=f"{k}-{i}", placeholder="輸入你的回答") for i, q in enumerate(v["questions"])]
+        todo = [f"第 {i} 題" for i, a in enumerate(answers, 1) if not a.strip()]
+        finish(k, "送出回答", todo, lambda: submit({"answers": answers}))
 
 
-def form_gate_jd(v: dict, k: str, state: dict, submit: Submit) -> None:
+def form_gate_jd(v: dict, k: str, state: dict, submit: Submit, left: Any, right: Any) -> None:
     jd = v["jd"]
-    show_jd(jd)
-    action = st.radio(
-        "決定", ["approve", "edit", "reject"], horizontal=True, key=f"{k}-a",
-        format_func={"approve": "核准", "edit": "修改後核准", "reject": "退回重做"}.get,
-    )
-    edited = jd
-    if action == "edit":
-        left, right = st.columns(2)
-        title = left.text_input("職稱", jd["title"], key=f"{k}-t")
-        years = right.number_input("最低年資（0 代表不限）", 0.0, 40.0, float(jd["min_years"] or 0), 1.0, key=f"{k}-y")
-        skills = [{"技能": s["name"], "必要": True} for s in jd["required_skills"]]
-        skills += [{"技能": s["name"], "必要": False} for s in jd["preferred_skills"]]
-        table = st.data_editor(pd.DataFrame(skills, columns=["技能", "必要"]), num_rows="dynamic", key=f"{k}-s", width="stretch")
-        comps = st.data_editor(
-            pd.DataFrame([{"編號": c["id"], "職能": c["name"], "權重": c["weight"]} for c in jd["competencies"]]),
-            disabled=["編號"], hide_index=True, key=f"{k}-c", width="stretch",
+    with right:
+        action = st.radio(
+            "這份職缺可以用嗎？", ["approve", "edit", "reject"], key=f"{k}-a",
+            format_func={"approve": "可以，直接核准", "edit": "我要修改再核准", "reject": "不行，請 AI 重做"}.get,
         )
-        quotes = {s["name"]: s["source_quote"] for s in jd["required_skills"] + jd["preferred_skills"]}
-        rows = [(str(n).strip(), bool(q)) for n, q in zip(table["技能"], table["必要"]) if n and str(n).strip() != "nan"]
-
-        def pick(required: bool) -> list[dict]:
-            return [{"name": n, "source_quote": quotes.get(n, "HR 於核准時新增")} for n, q in rows if q is required]
-
-        edited = {
-            **jd, "title": title, "min_years": years or None,
-            "required_skills": pick(True), "preferred_skills": pick(False),
-            "competencies": [
-                {**c, "name": r["職能"], "weight": float(r["權重"])}
-                for c, r in zip(jd["competencies"], comps.to_dict("records"))
-            ],
-        }
-    reason = reason_input("理由", f"{k}-r")
-    if st.button("送出決定", type="primary", key=f"{k}-go"):
-        submit({"action": action, "reason": reason, **({"jd": edited} if action == "edit" else {})})
-
-
-def form_gate_screening(v: dict, k: str, state: dict, submit: Submit) -> None:
-    st.markdown("**候選人比較**")
-    ui.show(ui.skill_matrix(v["reports"]))
-    st.caption("適配度中必要技能占 80%、加分技能占 20%，只反映履歷寫到多少，不代表實際能力。AI 不會自動淘汰任何人。")
-    out = {}
-    for cid, r in v["reports"].items():
-        with st.container(border=True):
-            st.subheader(cid)
-            ui.show(ui.screening(r))
-            with st.expander("每項技能的履歷原句"):
-                ui.show(ui.skill_evidence(r))
-            left, right = st.columns([1, 2])
-            choice = left.radio("是否邀請面試", ["邀請面試", "不邀請"], index=None, horizontal=True, key=f"{k}-{cid}")
-            with right:
-                reason = reason_input("理由", f"{k}-{cid}-r")
-            out[cid] = {"interview": None if choice is None else choice == "邀請面試", "reason": reason}
-    if st.button("送出面試名單", type="primary", key=f"{k}-go"):
-        submit(out)
-
-
-def form_gate_plan(v: dict, k: str, state: dict, submit: Submit) -> None:
-    names = comp_names(state)
-    out = {}
-    for tab, (cid, plan) in zip(st.tabs(list(v["plans"])), v["plans"].items()):
-        with tab:
-            ui.show("".join(ui.question(q, names) for q in plan["questions"]))
-            action = st.radio(
-                "決定", ["approve", "edit", "reject"], horizontal=True, key=f"{k}-{cid}-a",
-                format_func={"approve": "確認題庫", "edit": "修改題目", "reject": "退回重做"}.get,
+        if action == "edit":
+            st.caption("請在左邊的表格直接修改。")
+        reason = reason_input("理由", f"{k}-r", "技能與年資都符合需求")
+    edited = jd
+    with left:
+        if action == "edit":
+            a, b = st.columns(2)
+            title = a.text_input("職稱", jd["title"], key=f"{k}-t")
+            years = b.number_input("最低年資（0 代表不限）", 0.0, 40.0, float(jd["min_years"] or 0), 1.0, key=f"{k}-y")
+            skills = [{"技能": s["name"], "必要": True} for s in jd["required_skills"]]
+            skills += [{"技能": s["name"], "必要": False} for s in jd["preferred_skills"]]
+            table = st.data_editor(pd.DataFrame(skills, columns=["技能", "必要"]), num_rows="dynamic", key=f"{k}-s", width="stretch")
+            comps = st.data_editor(
+                pd.DataFrame([{"編號": c["id"], "職能": c["name"], "權重": c["weight"]} for c in jd["competencies"]]),
+                disabled=["編號"], hide_index=True, key=f"{k}-c", width="stretch",
             )
-            out[cid] = {"action": action}
+            quotes = {s["name"]: s["source_quote"] for s in jd["required_skills"] + jd["preferred_skills"]}
+            rows = [(str(n).strip(), bool(q)) for n, q in zip(table["技能"], table["必要"]) if n and str(n).strip() != "nan"]
+
+            def pick(required: bool) -> list[dict]:
+                return [{"name": n, "source_quote": quotes.get(n, "HR 於核准時新增")} for n, q in rows if q is required]
+
+            edited = {
+                **jd, "title": title, "min_years": years or None,
+                "required_skills": pick(True), "preferred_skills": pick(False),
+                "competencies": [
+                    {**c, "name": r["職能"], "weight": float(r["權重"])}
+                    for c, r in zip(jd["competencies"], comps.to_dict("records"))
+                ],
+            }
+        else:
+            show_jd(jd)
+    with right:
+        label = {"approve": "核准，開始分析履歷", "edit": "儲存修改並核准", "reject": "退回給 AI 重做"}[action]
+        finish(k, label, [] if reason.strip() else ["理由"], lambda: submit(
+            {"action": action, "reason": reason, **({"jd": edited} if action == "edit" else {})}
+        ))
+
+
+def form_gate_screening(v: dict, k: str, state: dict, submit: Submit, left: Any, right: Any) -> None:
+    with left:
+        ui.show("".join(f'<div class="alert note">{ui.esc(w)}</div>' for w in state["artifacts"][JD]["warnings"] if w.startswith(UNREAD)))
+        ui.show(ui.skill_matrix(v["reports"]))
+        st.caption("適配度只反映履歷寫到多少（必要技能占 80%、加分技能占 20%），不代表實際能力。AI 不會自動淘汰任何人。")
+        for tab, (cid, r) in zip(st.tabs([f"{c} 的分析" for c in v["reports"]]), v["reports"].items()):
+            with tab:
+                ui.show(ui.screening(r))
+                with st.expander("每項技能的履歷原句"):
+                    ui.show(ui.skill_evidence(r))
+    out, todo = {}, []
+    with right:
+        for cid in v["reports"]:
+            choice = st.radio(f"{cid}：要邀請面試嗎？", ["邀請面試", "不邀請"], index=None, horizontal=True, key=f"{k}-{cid}")
+            reason = reason_input(f"{cid} 的理由", f"{k}-{cid}-r", "必要技能都有佐證")
+            out[cid] = {"interview": None if choice is None else choice == "邀請面試", "reason": reason}
+            todo += [f"{cid} 是否邀請"] * (choice is None) + [f"{cid} 的理由"] * (not reason.strip())
+        finish(k, "送出面試名單", todo, lambda: submit(out))
+
+
+def form_gate_plan(v: dict, k: str, state: dict, submit: Submit, left: Any, right: Any) -> None:
+    names = comp_names(state)
+    out, todo = {}, []
+    with right:
+        for cid in v["plans"]:
+            action = st.radio(
+                f"{cid} 的題目可以用嗎？", ["approve", "edit", "reject"], key=f"{k}-{cid}-a",
+                format_func={"approve": "可以", "edit": "我要修改", "reject": "請 AI 重做"}.get,
+            )
             if action == "edit":
+                st.caption(f"請在左邊「{cid} 的題目」修改。")
+            out[cid] = {"action": action, "reason": reason_input(f"{cid} 的理由", f"{k}-{cid}-r", "題目涵蓋所有職能")}
+            todo += [f"{cid} 的理由"] * (not out[cid]["reason"].strip())
+    with left:
+        for tab, (cid, plan) in zip(st.tabs([f"{c} 的題目" for c in v["plans"]]), v["plans"].items()):
+            with tab:
+                if out[cid]["action"] != "edit":
+                    ui.show("".join(ui.question(q, names) for q in plan["questions"]))
+                    continue
                 qs = []
                 for q in plan["questions"]:
                     if st.checkbox(f"保留 {q['id']}", True, key=f"{k}-{cid}-{q['id']}-keep"):
                         text = st.text_area(q["id"], q["question"], key=f"{k}-{cid}-{q['id']}", label_visibility="collapsed")
                         qs.append({**q, "question": text})
                 out[cid]["plan"] = {**plan, "questions": qs}
-            out[cid]["reason"] = reason_input("理由", f"{k}-{cid}-r")
-    if st.button("送出題庫確認", type="primary", key=f"{k}-go"):
-        submit(out)
+    with right:
+        finish(k, "送出題目決定", todo, lambda: submit(out))
 
 
-def form_interview(v: dict, k: str, state: dict, submit: Submit) -> None:
-    demo = state["case_id"].startswith("demo-")
+def form_interview(v: dict, k: str, state: dict, submit: Submit, left: Any, right: Any) -> None:
+    demo = demo_of(state["case_id"])
     names = comp_names(state)
-    out = {}
-    for tab, (cid, plan) in zip(st.tabs(list(v["plans"])), v["plans"].items()):
-        with tab:
-            with st.expander("面試題目（可供面試官對照）"):
-                ui.show("".join(ui.question(q, names) for q in plan["questions"]))
-            sample = SAMPLES / "transcripts" / f"{cid}.txt"
-            default = sample.read_text(encoding="utf-8") if demo and sample.exists() else ""
-            absent = st.checkbox("候選人未參加或退出", key=f"{k}-{cid}-w")
-            if absent:
-                out[cid] = {"withdraw": True, "reason": reason_input("原因", f"{k}-{cid}-r")}
-                continue
-            consent = st.checkbox("已告知 AI 使用範圍，且候選人同意錄音與整理", key=f"{k}-{cid}-c")
-            text = st.text_area(
-                "逐字稿", default, height=260, key=f"{k}-{cid}-t",
-                help="每行以「面試官：」或「候選人：」開頭；可用「候選人（信心0.5）：」標示轉錄信心。",
+    out, todo, came = {}, [], {}
+    with right:
+        for cid in v["plans"]:
+            came[cid] = st.radio(
+                f"{cid}：有完成面試嗎？", [True, False], key=f"{k}-{cid}-w", horizontal=True,
+                format_func={True: "有", False: "未參加或退出"}.get,
             )
-            audio = st.file_uploader("或上傳錄音檔（需安裝 faster-whisper）", ["wav", "mp3", "m4a"], key=f"{k}-{cid}-f")
-            out[cid] = {"consent": consent, "transcript": text}
-            if audio:
-                out[cid]["_audio"] = audio
-    if st.button("送出面試內容", type="primary", key=f"{k}-go"):
+            if came[cid]:
+                consent = st.checkbox(f"{cid} 已知道 AI 的用途，並同意錄音與整理", key=f"{k}-{cid}-c")
+                out[cid] = {"consent": consent}
+                todo += [f"{cid} 的同意確認"] * (not consent)
+            else:
+                out[cid] = {"withdraw": True, "reason": reason_input(f"{cid} 的原因", f"{k}-{cid}-r", "候選人已接受其他工作")}
+                todo += [f"{cid} 的原因"] * (not out[cid]["reason"].strip())
+    jd = state["artifacts"][JD]
+    with left:
+        with st.container(horizontal=True, vertical_alignment="center"):
+            st.markdown("**面試前**　先讓候選人知道 AI 的用途")
+            st.download_button("下載候選人告知書", docs.notice(jd["title"]), "candidate-notice.html", "text/html", icon=":material/description:", on_click="ignore", key=f"{k}-notice")
+        for tab, (cid, plan) in zip(st.tabs([f"{c} 的面試" for c in v["plans"]]), v["plans"].items()):
+            with tab:
+                if not came[cid]:
+                    st.write("不需要提供逐字稿。")
+                    continue
+                with st.expander("面試題目"):
+                    st.download_button(
+                        "下載題本（可列印）", docs.interview_kit(cid, plan, jd), f"{state['case_id']}-{cid}-interview.html", "text/html",
+                        icon=":material/print:", on_click="ignore", key=f"{k}-{cid}-kit", help="含題目、追問、評分標準與筆記欄",
+                    )
+                    ui.show("".join(ui.question(q, names) for q in plan["questions"]))
+                default = demo.transcripts().get(cid, "") if demo else ""
+                note = st.empty()
+                out[cid]["transcript"] = st.text_area(
+                    "面試逐字稿", default, height=380, key=f"{k}-{cid}-t",
+                    placeholder="面試官：請分享一次跨部門溝通的經驗。\n候選人：我之前和業務部門一起整理需求……",
+                    help="每行以「面試官：」或「候選人：」開頭；可用「候選人（信心0.5）：」標示轉錄信心。",
+                )
+                audio = st.file_uploader("或上傳錄音檔（需安裝 faster-whisper）", ["wav", "mp3", "m4a"], key=f"{k}-{cid}-f")
+                if audio:
+                    out[cid]["_audio"] = audio
+                if not audio and not out[cid]["transcript"].strip():
+                    note.info(
+                        f"還沒有 {cid} 的面試內容，不代表沒有參加面試。有面試，請貼上逐字稿或上傳錄音；"
+                        "沒有面試，請在「你的決定」選「未參加或退出」。"
+                    )
+                todo += [f"{cid} 的逐字稿"] * (not audio and not out[cid]["transcript"].strip())
+
+    def send() -> None:
         for cid, r in out.items():
             if (f := r.pop("_audio", None)) and r["consent"]:  # 沒有同意就不落地儲存
                 r["audio_path"] = save_upload(state["case_id"], f"{cid}_interview", f)
         submit(out)
 
+    with right:
+        finish(k, "送出面試內容", todo, send)
 
-def form_gate_record(v: dict, k: str, state: dict, submit: Submit) -> None:
+
+def form_gate_record(v: dict, k: str, state: dict, submit: Submit, left: Any, right: Any) -> None:
     options = {"confirm": "內容正確", "correct": "更正內容", "unusable": "不採用"}
-    out: dict = {}
-    for cid, rec in v["records"].items():
-        st.subheader(cid)
-        reasons: dict[str, list[str]] = {}
-        for d in rec["doubts"]:
-            reasons.setdefault(d["turn_id"], []).append(d["reason"])
-        out[cid] = {}
-        for i, t in enumerate(rec["turns"]):
-            if t["id"] not in reasons:
-                continue
-            with st.container(border=True):
-                st.caption(f"{t['id']}｜{ui.SPEAKER[t['speaker']]}｜{'、'.join(reasons[t['id']])}")
-                if i:
-                    st.caption(f"前一句：{rec['turns'][i - 1]['text']}")
-                action = st.radio("處理方式", list(options), format_func=options.get, index=None, horizontal=True, key=f"{k}-{cid}-{t['id']}-a")
-                text = st.text_area("內容", t["text"], disabled=action != "correct", key=f"{k}-{cid}-{t['id']}-t")
-                a = {"action": action, "text": text if action == "correct" else None}
-                if t["speaker"] == "unknown":
-                    a["speaker"] = st.radio("發言者", ["interviewer", "candidate"], format_func=ui.SPEAKER.get, index=None, horizontal=True, key=f"{k}-{cid}-{t['id']}-s")
+    out, todo = {}, []
+    with left:
+        for tab, (cid, rec) in zip(st.tabs([f"{c} 的逐字稿" for c in v["records"]]), v["records"].items()):
+            with tab:
+                st.caption("橘框是需要你確認的段落。")
+                ui.show(ui.chat(rec))
+    with right:
+        for cid, rec in v["records"].items():
+            reasons: dict[str, list[str]] = {}
+            for d in rec["doubts"]:
+                reasons.setdefault(d["turn_id"], []).append(d["reason"])
+            out[cid] = {}
+            for t in rec["turns"]:
+                if t["id"] not in reasons:
+                    continue
+                key, name = f"{k}-{cid}-{t['id']}", f"{cid} 第 {t['id'][1:]} 句"
+                st.markdown(f"**{name}**")
+                ui.show(ui.quote(t["text"]) + f'<p class="mute">原因：{ui.esc("、".join(reasons[t["id"]]))}</p>')
+                action = st.radio("這句話怎麼處理？", list(options), format_func=options.get, index=None, key=f"{key}-a")
+                a = {"action": action, "text": None}
+                todo += [f"{name}的處理方式"] * (action is None)
+                if action == "correct":
+                    a["text"] = st.text_area("更正後的內容", t["text"], key=f"{key}-t")
+                    todo += [f"{name}的更正內容"] * (not a["text"].strip())
+                if t["speaker"] == "unknown" and action != "unusable":
+                    a["speaker"] = st.radio("這句是誰說的？", ["interviewer", "candidate"], format_func=ui.SPEAKER.get, index=None, horizontal=True, key=f"{key}-s")
+                    todo += [f"{name}的發言者"] * (a["speaker"] is None)
                 out[cid][t["id"]] = a
-    if st.button("送出確認結果", type="primary", key=f"{k}-go"):
-        submit(out)
+        finish(k, "送出確認結果", todo, lambda: submit(out))
 
 
-def form_gate_evaluation(v: dict, k: str, state: dict, submit: Submit) -> None:
+def form_gate_evaluation(v: dict, k: str, state: dict, submit: Submit, left: Any, right: Any) -> None:
     jd = state["artifacts"][JD]
     names = {c["id"]: c["name"] for c in jd["competencies"]}
-    out = {}
-    for tab, (cid, ev) in zip(st.tabs(list(v["evaluations"])), v["evaluations"].items()):
-        with tab:
-            show_evaluation(ev, jd, f"{k}-{cid}-radar")
-            with st.expander("對照完整逐字稿"):
-                ui.show(ui.chat(v["records"][cid], confirmed=True))
+    own = st.session_state.get(f"{k}-own")  # 面試官鎖定的分數；鎖定後才看得到 AI 的分數
+    with right:
+        blind = st.toggle(
+            "先自己評分，再看 AI 的分數", key=f"{k}-blind", disabled=own is not None, value=own is not None,
+            help="先看到 AI 的分數，容易不自覺跟著給分。系統會記錄兩者的差距，不會用來更改分數。",
+        )
+    hidden = blind and own is None
+    with left:
+        for tab, (cid, ev) in zip(st.tabs([f"{c} 的評估" for c in v["evaluations"]]), v["evaluations"].items()):
+            with tab:
+                if hidden:
+                    ui.show('<div class="alert note">AI 的分數和評語已隱藏。請依候選人的原句，在右邊填寫你的評分。</div>' + ui.evaluation(ev, jd, v["records"][cid], blind=True))
+                else:
+                    if own:
+                        ui.show("<h4>你和 AI 的評分</h4>" + ui.own_vs_ai(own[cid], ev, jd) + '<div style="height:18px"></div>')
+                    show_evaluation(ev, jd, f"{k}-{cid}-radar", v["records"][cid])
+                with st.expander("對照完整逐字稿"):
+                    ui.show(ui.chat(v["records"][cid], confirmed=True))
+    out, todo = {}, []
+    if hidden:
+        mine: dict[str, dict[str, Any]] = {}
+        with right:
+            for cid in v["evaluations"]:
+                st.markdown(f"**{cid}**")
+                for c in jd["competencies"]:
+                    pick = st.selectbox(c["name"], ["1 分", "2 分", "3 分", "4 分", "5 分", "證據不足"], index=None, placeholder="選擇分數", key=f"{k}-{cid}-{c['id']}-own")
+                    mine.setdefault(cid, {})[c["id"]] = int(pick[0]) if pick and pick[0].isdigit() else None
+                    todo += [f"{cid}「{c['name']}」"] * (pick is None)
+
+            def lock() -> None:
+                st.session_state[f"{k}-own"] = mine
+                st.rerun()
+
+            finish(k + "-own", "鎖定我的評分，看 AI 的分數", todo, lock, "鎖定後不能再修改。")
+        return
+    with right:
+        for cid, ev in v["evaluations"].items():
             action = st.radio(
-                "決定", ["approve", "adjust", "reject"], horizontal=True, key=f"{k}-{cid}-a",
-                format_func={"approve": "同意評估", "adjust": "調整分數", "reject": "退回重做"}.get,
+                f"{cid} 的評分合理嗎？", ["approve", "adjust", "reject"], key=f"{k}-{cid}-a",
+                format_func={"approve": "合理", "adjust": "我要調整", "reject": "請 AI 重做"}.get,
             )
-            out[cid] = {"action": action}
+            out[cid] = {"action": action, **({"own_scores": own[cid]} if own else {})}
             if action == "adjust":
-                out[cid]["adjustments"] = []
+                changes = out[cid]["adjustments"] = []
                 for s in ev["scores"]:
-                    a, b = st.columns([1, 2])
-                    score = a.selectbox(
+                    score = st.selectbox(
                         names[s["competency_id"]], [None, 1, 2, 3, 4, 5], index=s["score"] or 0,
                         format_func=lambda x: "不評分" if x is None else f"{x} 分", key=f"{k}-{cid}-{s['competency_id']}",
                     )
                     if score != s["score"]:
-                        with b:
-                            why = reason_input("調整理由", f"{k}-{cid}-{s['competency_id']}-r")
-                        out[cid]["adjustments"].append({"competency_id": s["competency_id"], "score": score, "reason": why})
-            out[cid]["reason"] = reason_input("理由", f"{k}-{cid}-r")
-    if st.button("送出覆核", type="primary", key=f"{k}-go"):
-        submit(out)
+                        why = reason_input("調整理由", f"{k}-{cid}-{s['competency_id']}-r", "這題沒有問到，不應扣分")
+                        changes.append({"competency_id": s["competency_id"], "score": score, "reason": why})
+                        todo += [f"{cid}「{names[s['competency_id']]}」的調整理由"] * (not why.strip())
+                todo += [f"{cid} 至少調整一項分數"] * (not changes)
+            if action != "reject":
+                handled = out[cid]["concerns"] = []
+                for i, c in enumerate(ev.get("concerns", []), 1):
+                    name = f"{cid} 合規疑慮 {i}"
+                    status = st.radio(f"{name}（{c['turn_id']}）怎麼處理？", list(ui.CONCERN), format_func=ui.CONCERN.get, index=None, key=f"{k}-{cid}-n{i}")
+                    note = reason_input(f"{name} 的說明", f"{k}-{cid}-n{i}-r", "已向候選人追問，確認確實如此")
+                    handled.append({"status": status, "note": note})
+                    todo += [f"{name}的處理結果"] * (status is None) + [f"{name}的說明"] * (not note.strip())
+            out[cid]["reason"] = reason_input(f"{cid} 的理由", f"{k}-{cid}-r", "分數與引用的原句相符")
+            todo += [f"{cid} 的理由"] * (not out[cid]["reason"].strip())
+        finish(k, "送出覆核結果", todo, lambda: submit(out))
 
 
-def form_gate_final(v: dict, k: str, state: dict, submit: Submit) -> None:
+def form_gate_final(v: dict, k: str, state: dict, submit: Submit, left: Any, right: Any) -> None:
     jd = state["artifacts"][JD]
-    st.markdown("**職能評分比較**")
-    ui.show(ui.score_matrix(v["evaluations"], jd))
-    for cid, ev in v["evaluations"].items():
-        with st.expander(f"{cid} 的證據與評分"):
-            show_evaluation(ev, jd, f"{k}-{cid}-radar")
-    st.markdown("**建議順序**")
-    ui.show(ui.ranking(v["report"]))
-    st.caption(v["report"]["disclaimer"] + "AI 重複評分時總分可能相差約 1 分，差距小於 1 分時請回到證據比較。")
-    out = {}
-    for cid in v["evaluations"]:
-        left, right = st.columns([2, 3])
-        d = left.radio(f"{cid} 的決定", list(ui.DECISION), format_func=ui.DECISION.get, index=None, horizontal=True, key=f"{k}-{cid}")
-        with right:
-            out[cid] = {"decision": d, "reason": reason_input("理由", f"{k}-{cid}-r")}
-    if st.button("送出最終決策", type="primary", key=f"{k}-go"):
-        submit(out)
+    with left:
+        st.markdown("**職能評分比較**")
+        ui.show(ui.score_matrix(v["evaluations"], jd))
+        for cid, ev in v["evaluations"].items():
+            with st.expander(f"{cid} 的證據與評分"):
+                show_evaluation(ev, jd, f"{k}-{cid}-radar", state["artifacts"].get(f"record:{cid}"))
+        st.markdown("**建議順序**")
+        ui.show(ui.ranking(v["report"]))
+        st.caption(v["report"]["disclaimer"] + "AI 重複評分時總分可能相差約 1 分，差距小於 1 分時請回到證據比較。")
+    out, todo = {}, []
+    with right:
+        for cid in v["evaluations"]:
+            d = st.radio(f"{cid}：最後的決定", list(ui.DECISION), format_func=ui.DECISION.get, index=None, horizontal=True, key=f"{k}-{cid}")
+            out[cid] = {"decision": d, "reason": reason_input(f"{cid} 的理由", f"{k}-{cid}-r", "有具體成果佐證")}
+            if d == "hire" and any(c["status"] == "confirmed" for c in v["evaluations"][cid].get("concerns", [])):
+                out[cid]["acknowledged"] = st.checkbox(f"我知道 {cid} 有已確認的合規疑慮，仍決定錄用", key=f"{k}-{cid}-ack")
+                todo += [f"{cid} 的疑慮知悉"] * (not out[cid]["acknowledged"])
+            todo += [f"{cid} 的決定"] * (d is None) + [f"{cid} 的理由"] * (not out[cid]["reason"].strip())
+        finish(k, "送出最終決策", todo, lambda: submit(out))
 
 
-def form_escalation(v: dict, k: str, state: dict, submit: Submit) -> None:
-    out = {}
+def form_escalation(v: dict, k: str, state: dict, submit: Submit, left: Any, right: Any) -> None:
+    out, todo = {}, []
     for unit, info in v.items():
         kind, cid = unit.split(":")
-        with st.container(border=True):
-            st.markdown(f"#### {ui.UNIT[kind]}{'' if kind == 'jd' else '｜' + cid}")
-            st.write(f"已嘗試 {info['attempts']} 次，仍有以下問題：")
+        name = ui.UNIT[kind] + ("" if kind == "jd" else f" {cid}")
+        options = {"retry": "再試一次", "withdraw": "終止案件" if kind == "jd" else "讓候選人退出流程"}
+        with left, st.container(border=True):
+            st.markdown(f"**{name}**")
+            st.write(f"AI 已嘗試 {info['attempts']} 次，仍有以下問題：")
             for i in info["issues"]:
-                st.markdown(f"- {i}")
-            options = {"retry": "再試一次", "withdraw": "終止案件" if kind == "jd" else "候選人退出流程"}
+                st.text(f"• {i}")
             if info["draft"]:
                 options["accept"] = "採用目前草稿"
                 with st.expander("目前草稿"):
                     st.json(info["draft"])
-            action = st.radio("處理方式", list(options), format_func=options.get, index=None, key=f"{k}-{unit}")
-            out[unit] = {"action": action, "reason": reason_input("理由或給 Agent 的補充說明", f"{k}-{unit}-r")}
-    if st.button("送出處理方式", type="primary", key=f"{k}-go"):
-        submit(out)
+        with right:
+            action = st.radio(f"{name}：要怎麼處理？", list(options), format_func=options.get, index=None, key=f"{k}-{unit}")
+            reason = reason_input(f"{name}的理由，或給 AI 的補充說明", f"{k}-{unit}-r")
+            out[unit] = {"action": action, "reason": reason}
+            todo += [f"{name}的處理方式"] * (action is None) + [f"{name}的理由"] * (not reason.strip())
+    with right:
+        finish(k, "送出處理方式", todo, lambda: submit(out))
 
 
-# 關卡 → (階段, 標題, 這一步要做什麼, 表單)
+class Gate(NamedTuple):
+    stage: int | None
+    title: str
+    look: str  # 左邊要看什麼
+    do: str  # 右邊要做什麼
+    after: str  # 送出後會發生什麼
+    form: Callable[..., None]
+    number: int | None = None  # 五大人工關卡的編號
+
+
 GATES = {
-    "clarify_jd": (0, "補充職缺資訊", "需求裡缺少以下資訊。AI 不會自行猜測，請你回答後再繼續。", form_clarify_jd),
-    "gate_jd": (0, "關卡 1：核准 JD 與評估標準", "確認技能與年資符合需求，也沒有多出你沒提過的條件。之後的題目與評分都以此為準。", form_gate_jd),
-    "gate_screening": (1, "關卡 2：決定面試名單", "看每個人的證據與缺口，決定邀請誰。履歷沒寫到不等於不會。", form_gate_screening),
-    "gate_plan": (2, "關卡 3：確認題庫", "確認每位候選人的題目與職務相關，必要時可修改或退回。", form_gate_plan),
-    "interview": (3, "進行真人面試", "由真人面試官進行面試，完成後在此提供逐字稿或錄音檔。", form_interview),
-    "gate_record": (4, "關卡 4：確認轉錄疑慮", "以下段落可能聽錯或辨識不清，確認後才會用於評估。", form_gate_record),
-    "gate_evaluation": (5, "關卡 5：覆核評估結果", "先讀引用的原句，再看分數是否合理。不同意可以直接調整。", form_gate_evaluation),
-    "gate_final": (6, "最終錄用決策", "比較職能證據後，由你決定每位候選人的結果。", form_gate_final),
-    "escalation": (None, "例外處理：需要 HR 介入", "AI 重試後仍未通過檢查，請決定如何處理。", form_escalation),
+    "clarify_jd": Gate(
+        0, "回答 AI 的問題", "你原本的需求，和 AI 整理的草稿", "補上缺少的資訊，AI 不會自行猜測", "AI 依你的回答重新整理職缺",
+        form_clarify_jd,
+    ),
+    "gate_jd": Gate(
+        0, "確認職缺內容", "技能、年資有沒有錯，或多出你沒提過的條件", "選擇核准、修改或退回，並寫下理由", "AI 依這份職缺分析每份履歷",
+        form_gate_jd, 1,
+    ),
+    "gate_screening": Gate(
+        1, "選出要面試的人", "每個人有佐證的技能和缺口；沒寫到不等於不會", "逐一選擇是否邀請，並寫下理由", "AI 為受邀的人各設計一份題目",
+        form_gate_screening, 2,
+    ),
+    "gate_plan": Gate(
+        2, "確認面試題目", "題目是否和工作有關、有沒有問到重點", "每位候選人都要確認，可修改或退回", "題目定案，接著由真人進行面試",
+        form_gate_plan, 3,
+    ),
+    "interview": Gate(
+        3, "提供面試內容", "下載告知書與題本；面試後在左邊貼上逐字稿", "確認每位候選人都同意錄音與整理", "AI 把回答對應到題目與職能",
+        form_interview,
+    ),
+    "gate_record": Gate(
+        4, "確認聽不清楚的段落", "橘框段落和它的前後文", "選擇內容正確、更正，或不採用", "AI 根據確認後的內容整理證據與評分",
+        form_gate_record, 4,
+    ),
+    "gate_evaluation": Gate(
+        5, "檢查 AI 的評分", "合規疑慮，以及分數和候選人的原句是否相符", "處理每項疑慮，再同意、調整分數或退回", "系統彙整成比較報告",
+        form_gate_evaluation, 5,
+    ),
+    "gate_final": Gate(
+        6, "決定錄用結果", "每位候選人的證據與評分比較", "為每個人選擇錄用、保留或不錄用", "流程結束，可以下載報告",
+        form_gate_final,
+    ),
+    "escalation": Gate(
+        None, "AI 卡住了，請你處理", "AI 哪裡沒有通過檢查", "選擇再試一次，或停止處理這個項目", "系統依你的選擇繼續",
+        form_escalation,
+    ),
 }
 UNIT_STAGE = {"jd": 0, "screening": 1, "plan": 2, "record": 4, "evaluation": 5}
 # 送出後輪到哪些 Agent 工作，用於等待時的提示
@@ -301,7 +456,18 @@ def stage_of(gate: dict[str, Any] | None) -> int:
         return len(ui.STAGES)
     if gate["gate"] == "escalation":
         return min(UNIT_STAGE[u.split(":")[0]] for u in gate["view"])
-    return GATES[gate["gate"]][0]
+    return GATES[gate["gate"]].stage
+
+
+def form_key(case_id: str, gate: str, state: dict[str, Any]) -> str:
+    """以決策數當作 key，避免同一關卡重複出現時帶入上次的輸入。"""
+    return f"{case_id}-{gate}-{len(state.get('decisions', []))}"
+
+
+def scores_hidden(state: dict[str, Any]) -> bool:
+    """面試官正在獨立評分：其他分頁也不能露出 AI 的分數。"""
+    k = form_key(state["case_id"], "gate_evaluation", state)
+    return bool(st.session_state.get(f"{k}-blind")) and f"{k}-own" not in st.session_state
 
 
 def save_upload(case_id: str, stem: str, file) -> str:

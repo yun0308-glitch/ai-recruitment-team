@@ -54,10 +54,13 @@ CSS = """
 .turn h2{font-size:24px;line-height:1.3;font-weight:600;margin:2px 0 4px;padding:0}
 .turn.ai{background:var(--ai-bg)}.turn.ai .who{color:var(--ai)}
 .turn.ok{background:var(--ok-bg)}.turn.ok .who{color:var(--ok)}
+.how{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin-top:10px;font-size:15px}
+.how b{display:block;font-size:14px;color:var(--man);font-weight:600}
 .scroll{overflow-x:auto}
 table.t{border-collapse:collapse;width:100%;font-size:15px}
 table.t th{font-weight:600;text-align:left;font-size:14px;color:var(--mute);border:0;border-bottom:1px solid var(--ink);padding:8px 14px 8px 0;vertical-align:bottom;white-space:nowrap}
 table.t td{border:0;border-bottom:1px solid var(--line);padding:9px 14px 9px 0;vertical-align:top}
+table.t td:first-child{min-width:5.5em}
 table.t td.n{font-variant-numeric:tabular-nums;white-space:nowrap}
 .bar{display:flex;align-items:center;gap:10px}
 .bar i{flex:1;height:8px;border-radius:4px;background:var(--line);overflow:hidden;min-width:60px;max-width:220px}
@@ -67,6 +70,11 @@ table.t td.n{font-variant-numeric:tabular-nums;white-space:nowrap}
 .seg i{width:22px;height:8px;border-radius:2px;background:var(--line)}.seg i.on{background:var(--ai)}
 blockquote.q{margin:6px 0;padding:8px 12px;background:var(--soft);border-radius:6px;border:0;color:var(--ink);font-size:15px}
 blockquote.q .src{font-size:13px;color:var(--mute);margin-left:6px;white-space:nowrap}
+details.ctx{margin:-2px 0 10px;font-size:14px}details.ctx summary{cursor:pointer;color:var(--ai);width:fit-content;padding:2px 0}
+details.ctx summary:hover{text-decoration:underline}details.ctx summary:focus-visible{outline:2px solid var(--ai);outline-offset:2px;border-radius:3px}
+.ctx .said{border-left:3px solid var(--line);padding:2px 0 2px 12px;margin:6px 0;color:var(--ink)}.ctx .said b{display:block;font-size:13px;color:var(--mute);font-weight:600}
+.ctx mark{background:#ffe9a8;color:inherit;padding:1px 0}
+.mini{display:flex;gap:3px;margin:6px 0 4px;max-width:260px}.mini i{flex:1;height:5px;border-radius:3px;background:var(--line)}.mini i.done{background:var(--ai)}.mini i.now{background:var(--man)}
 .comp{border-top:1px solid var(--line);padding:14px 0}
 .comp:first-child{border-top:0;padding-top:0}
 .comp header{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 16px;align-items:center;margin-bottom:4px}
@@ -76,6 +84,8 @@ blockquote.q .src{font-size:13px;color:var(--mute);margin-left:6px;white-space:n
 .ui ul{margin:0;padding-left:1.15em}.ui li{margin:0 0 6px;font-size:15px}
 .alert{background:var(--bad-bg);color:var(--bad);border-radius:6px;padding:8px 12px;margin:0 0 10px;font-size:15px}
 .alert.note{background:var(--man-bg);color:var(--man)}
+.alert.concern{border-left:4px solid var(--bad)}.alert.concern .note{color:var(--ink,#1c1c1a)}
+.alert.fine{background:var(--ok-bg);color:var(--ok);margin:0}
 .chat{display:flex;flex-direction:column;gap:10px}
 .msg{max-width:78%;padding:9px 13px;border-radius:10px;background:var(--soft)}
 .msg.candidate{align-self:flex-end;background:var(--ai-bg)}
@@ -95,7 +105,7 @@ blockquote.q .src{font-size:13px;color:var(--mute);margin-left:6px;white-space:n
 .flow b{font-size:15px;font-weight:600}.flow span{font-size:13px;color:var(--ai);line-height:1.4;overflow-wrap:anywhere;margin-bottom:10px}
 .flow em{font-style:normal;font-size:13px;background:var(--man-bg);color:var(--man);margin:auto -12px 0;padding:7px 12px}
 @media(max-width:900px){.steps,.flow{grid-template-columns:repeat(4,minmax(0,1fr))}}
-@media(max-width:640px){.steps,.flow,.figs{grid-template-columns:repeat(2,minmax(0,1fr))}.two{grid-template-columns:minmax(0,1fr)}
+@media(max-width:640px){.steps,.flow,.figs{grid-template-columns:repeat(2,minmax(0,1fr))}.two,.how{grid-template-columns:minmax(0,1fr)}.how{gap:8px}.how .side{display:none}
  .figs div:nth-child(odd){border-left:0;padding-left:0}.msg{max-width:92%}}
 """
 # 只影響 Streamlit 外框；不寫進匯出的報告
@@ -103,6 +113,11 @@ APP_CSS = """
 .block-container{padding-top:3.2rem;max-width:1240px}
 [data-testid="stSidebar"] .stButton button,[data-testid="stSidebar"] .stButton button>*{justify-content:flex-start;text-align:left}
 [data-testid="stSidebar"] .stButton button>div{width:100%}
+[data-testid="stFileUploaderDropzone"] button p{font-size:0}[data-testid="stFileUploaderDropzone"] button p::after{content:"選擇檔案";font-size:15px}
+[data-testid="stFileUploaderDropzoneInstructions"] span{font-size:0}[data-testid="stFileUploaderDropzoneInstructions"] span::after{content:"或把檔案拖曳到這裡，單檔上限 200 MB";font-size:14px}
+.st-key-decide{border:2px solid #b34700!important;background:#fff}
+@media(min-width:901px){[data-testid="stLayoutWrapper"]:has(>.st-key-decide){position:sticky;top:4rem}
+ .st-key-decide{max-height:calc(100vh - 5rem);overflow-y:auto;flex-wrap:nowrap}.st-key-decide>*{flex-shrink:0}}
 """
 
 
@@ -128,10 +143,10 @@ def when(ts: str, fmt: str = "%m/%d %H:%M") -> str:
 
 def steps(current: int) -> str:
     out = []
-    for i, (name, agent, human) in enumerate(STAGES):
+    for i, (name, _, human) in enumerate(STAGES):
         state = "done" if i < current else "now" if i == current else ""
-        label = "已完成" if i < current else "進行中" if i == current else "尚未開始"
-        out.append(f'<div class="step {state}" aria-label="{name}：{label}"><b>{name}</b><span>{agent or "真人面試官"}</span><span class="h">{human}</span></div>')
+        label = "已完成" if i < current else f"現在：{human}" if i == current else "尚未開始"
+        out.append(f'<div class="step {state}"><b>{i + 1}. {name}</b><span class="h">{label}</span></div>')
     return f'<div class="steps">{"".join(out)}</div>'
 
 
@@ -145,6 +160,21 @@ def turn(who: str, title: str, text: str, kind: str = "") -> str:
     return f'<div class="turn {kind}"><div class="who">{esc(who)}</div><h2>{esc(title)}</h2><p>{esc(text)}</p></div>'
 
 
+def guide(where: str, title: str, look: str, do: str, after: str) -> str:
+    """目前這一步的說明：在哪、看什麼、做什麼、送出後會怎樣。"""
+    items = "".join(
+        f"<div><b>{h}</b>{esc(t)}</div>"
+        for h, t in (
+            ('先看<span class="side">左邊</span>', look), ('再到<span class="side">右邊</span>橘框決定', do), ("送出後", after),
+        )
+    )
+    return f'<div class="turn"><div class="who">{esc(where)}</div><h2>{esc(title)}</h2><div class="how">{items}</div></div>'
+
+
+def done_note(text: str) -> str:
+    return f'<div class="alert fine" role="status">{esc(text)}</div>'
+
+
 def table(head: list[str], rows: list[list[str]]) -> str:
     """rows 的內容必須是已跳脫的 HTML。"""
     th = "".join(f"<th>{esc(h)}</th>" for h in head)
@@ -156,16 +186,47 @@ def bar(value: float, top: float = 100) -> str:
     return f'<div class="bar"><b>{value:g}</b><i><u style="width:{max(0, min(1, value / top)):.0%}"></u></i></div>'
 
 
+def fit(value: int | None) -> str:
+    return tag("條件不完整，不計分", "man") if value is None else bar(value)
+
+
 def score(value: int | None) -> str:
     if value is None:
         return tag("證據不足，不評分")
     cells = "".join(f'<i class="{"on" if i < value else ""}"></i>' for i in range(5))
-    return f'<span class="seg" aria-hidden="true">{cells}</span> <b>{value}</b> / 5'
+    return f'<span style="white-space:nowrap"><span class="seg" aria-hidden="true">{cells}</span> <b>{value}</b> / 5</span>'
 
 
 def quote(text: str, source: str = "") -> str:
     src = f'<span class="src">{esc(source)}</span>' if source else ""
     return f'<blockquote class="q">「{esc(text.strip().removeprefix("- "))}」{src}</blockquote>'
+
+
+def context(turn_id: str | None, text: str, rec: dict[str, Any] | None) -> str:
+    """展開後看到面試官問了什麼、候選人完整怎麼回答，避免只憑一句話下判斷。"""
+    if not rec or not turn_id:
+        return ""
+    turns = [t for t in rec["turns"] if t["id"] not in rec["unusable_turn_ids"]]
+    ids = [t["id"] for t in turns]
+    if turn_id not in ids:
+        return ""
+    pair = next((p for p in rec["pairs"] if turn_id in p["answer_turn_ids"]), None)
+    near = {*pair["question_turn_ids"], *pair["answer_turn_ids"]} if pair else {ids[max(0, ids.index(turn_id) - 1)], turn_id}
+
+    def body(t: dict[str, Any]) -> str:
+        if t["id"] != turn_id or text not in t["text"]:
+            return esc(t["text"])
+        a, b = t["text"].split(text, 1)
+        return f"{esc(a)}<mark>{esc(text)}</mark>{esc(b)}"
+
+    said = "".join(f'<div class="said"><b>{SPEAKER[t["speaker"]]}・{esc(t["id"])}</b>{body(t)}</div>' for t in turns if t["id"] in near)
+    return f'<details class="ctx"><summary>看前後文</summary>{said}</details>'
+
+
+def mini_steps(current: int) -> str:
+    return '<div class="mini" aria-hidden="true">' + "".join(
+        f'<i class="{"done" if i < current else "now" if i == current else ""}"></i>' for i in range(len(STAGES))
+    ) + "</div>"
 
 
 def bullets(items: list[str], empty: str) -> str:
@@ -199,7 +260,9 @@ def rubric(c: dict[str, Any]) -> str:
 def skill_matrix(reports: dict[str, dict[str, Any]]) -> str:
     """一列一項技能、一欄一位候選人，方便橫向比較。"""
     people = list(reports)
-    rows = [["<b>履歷適配度</b>", "", *(bar(reports[c]["fit_score"]) for c in people)]]
+    rows = [["<b>履歷適配度</b>", "", *(fit(reports[c]["fit_score"]) for c in people)]]
+    years = [reports[c]["years_experience"] for c in people]
+    rows.append(["相關年資", tag("不計分"), *(f"約 {y:g} 年" if y is not None else "未說明" for y in years)])
     for m in reports[people[0]]["skill_matches"]:
         cells = []
         for c in people:
@@ -253,19 +316,66 @@ def chat(rec: dict[str, Any], confirmed: bool = False) -> str:
     return f'<div class="chat">{"".join(out)}</div>'
 
 
-def evaluation(ev: dict[str, Any], jd: dict[str, Any]) -> str:
-    """每項先呈現證據、再呈現分數，降低只看分數下判斷的風險。"""
+CONCERN = {"confirmed": "確認有疑慮", "cleared": "追問後已釐清", "dismissed": "AI 誤判，不採用"}
+
+
+def concerns(ev: dict[str, Any], rec: dict[str, Any] | None = None) -> str:
+    """與分數分開顯示，避免被平均分數蓋過。"""
+    if "concerns" not in ev:
+        return '<p class="mute">這份評估產生時，還沒有合規疑慮檢查。</p>'
+    if not ev["concerns"]:
+        return '<p class="mute">合規疑慮：這次面試沒有發現需要追問的做法。這不代表沒有問題，只代表面試中沒有提到。</p>'
+    cards = "".join(
+        f'<div class="alert concern"><b>合規疑慮 {i}</b>　'
+        + (tag(CONCERN[c["status"]], "man" if c["status"] == "confirmed" else "") if c["status"] else "")
+        + quote(c["quote"], f"面試 {c['turn_id']}") + context(c["turn_id"], c["quote"], rec)
+        + f'<div class="note"><b>為什麼要留意</b>　{esc(c["reason"])}</div><div class="note"><b>可以追問</b>　{esc(c["follow_up"])}</div>'
+        + (f'<div class="note"><b>處理說明</b>　{esc(c["note"])}</div>' if c["note"] else "")
+        + "</div>"
+        for i, c in enumerate(ev["concerns"], 1)
+    )
+    return cards + '<p class="mute" style="margin-bottom:16px">這是 AI 依候選人自己的說法提出的提示，不是違規的認定，也沒有計入分數。</p>'
+
+
+def concern_row(evs: dict[str, dict[str, Any]]) -> list[str]:
+    def cell(ev: dict[str, Any]) -> str:
+        n = sum(c["status"] == "confirmed" for c in ev.get("concerns", []))
+        return tag(f"已確認 {n} 項", "man") if n else '<span class="mute">無已確認項目</span>'
+
+    return ["<b>合規疑慮</b>", "不計分", *(cell(ev) for ev in evs.values())]
+
+
+def evaluation(ev: dict[str, Any], jd: dict[str, Any], rec: dict[str, Any] | None = None, blind: bool = False) -> str:
+    """每項先呈現證據、再呈現分數，降低只看分數下判斷的風險。blind：只給證據，不顯示 AI 的分數與評語。"""
     names = {c["id"]: c["name"] for c in jd["competencies"]}
     out = []
     for s in ev["scores"]:
-        quotes = "".join(quote(e["quote"], f"面試 {e['turn_id']}" if e["turn_id"] else "履歷") for e in s["evidence"])
+        quotes = "".join(quote(e["quote"], f"面試 {e['turn_id']}" if e["turn_id"] else "履歷") + context(e["turn_id"], e["quote"], rec) for e in s["evidence"])
         notes = [(k, s[f]) for k, f in (("優勢", "strengths"), ("缺口", "gaps"), ("不確定處", "uncertainty")) if s[f]]
+        if blind:
+            out.append(f'<div class="comp"><header><b>{esc(names[s["competency_id"]])}</b></header>{quotes or "<p class=mute>沒有找到相關的回答</p>"}</div>')
+            continue
         out.append(
             f'<div class="comp"><header><b>{esc(names[s["competency_id"]])}</b></header>{quotes}'
             + "".join(f'<div class="note"><b>{k}</b>　{esc(v)}</div>' for k, v in notes)
             + f'<div style="margin-top:8px">{score(s["score"])}</div></div>'
         )
-    return "".join(out)
+    return concerns(ev, rec) + "".join(out)
+
+
+def own_vs_ai(own: dict[str, int | None], ev: dict[str, Any], jd: dict[str, Any]) -> str:
+    names = {c["id"]: c["name"] for c in jd["competencies"]}
+    rows = []
+    for s in ev["scores"]:
+        a, b = own[s["competency_id"]], s["score"]
+        if (a is None) != (b is None):
+            gap = tag("一方認為證據不足", "man")
+        elif a is None or a == b:
+            gap = tag("相同", "ok")
+        else:
+            gap = tag(f"差 {abs(a - b)} 分", "man" if abs(a - b) >= 2 else "")
+        rows.append([esc(names[s["competency_id"]]), score(a), score(b), gap])
+    return table(["職能", "你的評分", "AI 的評分", "差距"], rows)
 
 
 def score_matrix(evs: dict[str, dict[str, Any]], jd: dict[str, Any]) -> str:
@@ -274,7 +384,7 @@ def score_matrix(evs: dict[str, dict[str, Any]], jd: dict[str, Any]) -> str:
     rows = [
         [esc(c["name"]), f"{c['weight']:.0%}", *(score(got[p].get(c["id"])) for p in people)] for c in jd["competencies"]
     ]
-    return table(["職能", "權重", *people], rows)
+    return table(["職能", "權重", *people], [concern_row(evs), *rows])
 
 
 def ranking(report: dict[str, Any], decisions: dict[str, Any] | None = None) -> str:
@@ -282,8 +392,8 @@ def ranking(report: dict[str, Any], decisions: dict[str, Any] | None = None) -> 
     for r in report["ranking"]:
         weighted = f"<span style='white-space:nowrap'>{r['weighted_score']:g} / 5</span>" if r["weighted_score"] is not None else "證據不足"
         row = [
-            f"<b>{esc(r['candidate_id'])}</b>", f"{r['evidence_coverage']:.0%}", bar(r["fit_score"]), weighted,
-            str(r["suggested_order"]), esc("；".join(r["notes"])) or '<span class="mute">無</span>',
+            f"<b>{esc(r['candidate_id'])}</b>", f"{r['evidence_coverage']:.0%}", fit(r["fit_score"]), weighted,
+            str(r["suggested_order"] or "不排序"), esc("；".join(r["notes"])) or '<span class="mute">無</span>',
         ]
         if decisions:
             d = decisions[r["candidate_id"]]
@@ -313,7 +423,8 @@ def event_text(r: dict[str, Any]) -> tuple[str, str] | None:
         return "bad" if failed else "", f"{AGENT.get(r['actor'], r['actor'])} {verb}{what}" + (f"（{secs:.0f} 秒）" if secs >= 1 else "")
     return {
         "accepted": ("", f"Coordinator 檢查通過：{what}"), "returned_for_rework": ("bad", f"Coordinator 退回重做：{what}"),
-        "marked_uncertain": ("bad", f"無法佐證的分數改標為不確定：{what}"), "escalated_to_hr": ("bad", f"超過重試上限，轉交 HR：{what}"),
+        "concern_dropped": ("bad", f"移除沒有根據的合規疑慮：{what}"), "marked_uncertain": ("bad", f"無法佐證的分數改標為不確定：{what}"), "review_opened": ("man", f"收到候選人 {cid} 的意見"), "review_closed": ("man", f"HR 回覆候選人 {cid} 的意見"),
+        "escalated_to_hr": ("bad", f"超過重試上限，轉交 HR：{what}"),
         "quality_review_failed": ("bad", f"品質檢查未能執行：{what}"), "report_compiled": ("", "Coordinator 彙整評估報告"),
         "human_decision": ("man", f"{r['actor']}：{GATE_NAME.get(r['unit'], r['unit'])}"),
     }.get(e)
@@ -326,17 +437,34 @@ def timeline(rows: list[dict[str, Any]]) -> str:
     ) + "</ul>"
 
 
-def report_html(case_id: str, state: dict[str, Any], decisions: dict[str, Any], model: str) -> str:
-    """可列印、可離線開啟的單檔報告；內容只含去識別化資料。"""
-    art, jd = state["artifacts"], state["artifacts"]["jd:case"]
-    people = list(decisions)
-    evs = {c: art[f"evaluation:{c}"] for c in people}
-    parts = [f"<section><h2>{c}</h2>{evaluation(evs[c], jd)}</section>" for c in people]
-    final = art["final:case"]
-    return f"""<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<title>{esc(jd['title'])}評估報告</title><style>{CSS}
-body{{font-family:'PingFang TC','Microsoft JhengHei','Noto Sans TC',sans-serif;max-width:960px;margin:0 auto;padding:32px 20px}}
-h1{{font-size:32px;margin:0}}h2{{font-size:22px;margin:32px 0 12px}}@media print{{.comp,tr{{break-inside:avoid}}body{{padding:0}}}}
-</style></head><body class="ui"><h1>{esc(jd['title'])}</h1><p class="mute">評估報告　{esc(case_id)}　模型：{esc(model)}</p>
-<h2>決策與建議順序</h2>{ranking(final, decisions)}<p class="mute" style="margin-top:10px">{esc(final['disclaimer'])}</p>
-<h2>職能評分比較</h2>{score_matrix(evs, jd)}{''.join(parts)}</body></html>"""
+A2A_STATE = {
+    "submitted": "已送出", "working": "處理中", "input_required": "等待補充", "completed": "完成",
+    "failed": "失敗", "canceled": "已取消", "rejected": "已拒絕",
+}
+
+
+def protocol_log(rows: list[dict[str, Any]]) -> str:
+    """每次委派的 A2A Task 狀態與用過的 MCP 工具；本機執行的項目照實標示。"""
+    body = []
+    for r in rows:
+        if r["event"] != "agent_run":
+            continue
+        result = r["payload"].get("result", {})
+        a2a, tools = result.get("a2a"), result.get("tools")
+        kind, _, cid = r["unit"].partition(":")
+        if a2a:
+            states = " → ".join(A2A_STATE.get(s, s) for s in a2a["states"])
+            task = f'{esc(states)}<div class="mute">{esc(a2a["task_id"][:8])}</div>'
+        elif "error" in result:
+            task = tag("執行失敗", "man")
+        else:
+            task = tag("同一程式內執行")
+        servers: dict[str, list[str]] = {}
+        for t in tools or []:
+            names = servers.setdefault(t["server"] if t["via"] == "mcp" else "程式直接呼叫", [])
+            if t["tool"] not in names:
+                names.append(t["tool"])
+        used = "".join(f"<div>{tag(s, 'ai' if s.startswith('mcp-') else '')} {esc('、'.join(n))}</div>" for s, n in servers.items())
+        what = UNIT.get(kind, kind) + (f" {cid}" if cid.startswith("C") else "")
+        body.append([esc(AGENT.get(r["actor"], r["actor"])), esc(what), task, used or '<span class="mute">無紀錄</span>'])
+    return table(["Agent", "任務", "A2A Task", "使用的工具"], body)

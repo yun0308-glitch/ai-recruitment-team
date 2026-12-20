@@ -10,10 +10,25 @@ from a2a.helpers import get_data_parts, get_message_text, new_data_message
 from a2a.types.a2a_pb2 import Role, SendMessageRequest, TaskState
 from google.protobuf.json_format import MessageToDict
 
+from ..agents import SPECIALISTS
 from ..aio import LoopThread
 from ..errors import AgentError
 
 TIMEOUT = 600
+
+
+def fetch_cards(base_url: str, timeout: float = 2) -> dict[str, dict[str, Any]]:
+    """讀取各 Agent 的 Agent Card；連不上的不會出現在結果中。"""
+    cards = {}
+    with httpx.Client(timeout=timeout) as http:
+        for name in SPECIALISTS:
+            try:
+                r = http.get(f"{base_url.rstrip('/')}/agents/{name}/.well-known/agent-card.json")
+                r.raise_for_status()
+                cards[name] = r.json()
+            except (httpx.HTTPError, ValueError):
+                continue
+    return cards
 
 
 class A2AAgentClient:

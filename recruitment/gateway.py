@@ -14,6 +14,7 @@ from .tools import bias, checks, resume_parser, skills, speech, store
 TOOLS: dict[str, tuple[str, Callable[..., dict[str, Any]]]] = {
     "parse_resume": ("resume_parser", resume_parser.parse_resume),
     "match_skills": ("resume_parser", skills.match_skills),
+    "expand_skills": ("hr_knowledge", skills.expand_skills),
     "search_knowledge": ("hr_knowledge", store.search_knowledge),
     "save_knowledge": ("hr_knowledge", store.save_knowledge),
     "get_corrections": ("hr_knowledge", store.get_corrections),
@@ -30,10 +31,10 @@ TOOLS: dict[str, tuple[str, Callable[..., dict[str, Any]]]] = {
 
 PERMISSIONS: dict[str, set[str]] = {
     "job_requirement": {"search_knowledge", "get_corrections", "check_bias"},
-    "resume_screening": {"parse_resume", "match_skills", "get_corrections"},
+    "resume_screening": {"parse_resume", "match_skills", "expand_skills", "get_corrections"},
     "interview_planner": {"search_knowledge", "get_corrections", "check_bias"},
     "interview_recorder": {"parse_transcript", "transcribe_audio"},
-    "evaluation": {"get_corrections"},
+    "evaluation": {"get_corrections", "check_quotes"},
     "coordinator": {
         "validate_schema", "check_quotes", "check_bias", "build_radar",
         "write_audit", "notify_hr", "save_knowledge", "save_correction",
@@ -45,11 +46,16 @@ class ToolGateway:
     def __init__(self, backend: str = "local"):
         if backend not in ("local", "mcp"):
             raise ValueError(f"TOOL_BACKEND 只能是 local 或 mcp，收到 {backend!r}")
+        self.backend = backend
         self._mcp = None
         if backend == "mcp":
             from .mcp_servers.client import MCPToolClient
 
             self._mcp = MCPToolClient()
+
+    @staticmethod
+    def server_of(tool: str) -> str:
+        return f"mcp-{TOOLS[tool][0].replace('_', '-')}"
 
     def call(self, agent: str, tool: str, **args: Any) -> dict[str, Any]:
         if tool not in PERMISSIONS.get(agent, set()):

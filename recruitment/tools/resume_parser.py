@@ -41,8 +41,10 @@ def _is_visible(page: pymupdf.Page, span: dict[str, Any]) -> bool:
     return bool(samples) and max(samples) - min(samples) >= 40
 
 
-def read_pdf(path: Path) -> tuple[str, list[str]]:
+def read_pdf(path: Path) -> tuple[str, list[str], str]:
+    """回傳（看得見的文字, 隱藏的文字, 第一頁字級最大的一行）。最後一項用來找出姓名。"""
     visible, hidden = [], []
+    title, biggest = "", 0.0
     with pymupdf.open(path) as doc:
         if doc.needs_pass:
             raise ValueError("PDF 有密碼保護，無法解析")
@@ -58,7 +60,10 @@ def read_pdf(path: Path) -> tuple[str, list[str]]:
                         else:
                             hidden.append(span["text"].strip())
                     visible.append("".join(keep))
-    return "\n".join(visible), hidden
+                    size = max((s["size"] for s in line["spans"]), default=0)
+                    if page.number == 0 and size > biggest and visible[-1].strip():
+                        title, biggest = visible[-1].strip(), size
+    return "\n".join(visible), hidden, title
 
 
 def strip_injection(text: str) -> tuple[str, list[str]]:
@@ -89,13 +94,31 @@ LABELS = {
     "國籍": r"國\s*籍|籍\s*貫|出生地|nationality",
     "地址": r"(?:通訊|戶籍|聯絡)?地\s*址|現居地|居住地|address",
     "兵役": r"兵\s*役(?:狀況)?|military\s*service",
+    "家庭狀況": r"子\s*女(?:人?數)?|家庭狀況|家庭成員",
     "學校": r"畢業學校|學校名稱|最高學歷學校|university|school",
 }
 _LABEL_RE = {
     kind: re.compile(rf"^(\s*[•\-*]?\s*(?:{pat})\s*[:：]\s*)(\S[^\n|｜]*)", re.I | re.M)
     for kind, pat in LABELS.items()
 }
+# 表格式履歷的標題和內容在不同格子，抽出文字後會變成兩行
+_CELL_RE = {kind: re.compile(rf"\s*(?:{pat})\s*[:：]?\s*", re.I) for kind, pat in LABELS.items()}
+_OTHER_CELL = re.compile(r"\s*(?:電\s*話|手\s*機|行動電話|e-?mail|電子郵件|應徵職務|應徵職位)\s*[:：]?\s*", re.I)
+HEADINGS = {
+    "履歷", "個人履歷", "履歷表", "自傳", "聯絡方式", "聯絡資訊", "基本資料", "個人資料", "個人簡介", "關於我",
+    "工作經歷", "工作經驗", "經歷", "學歷", "教育背景", "技能", "專業技能", "專長", "證照", "專案", "摘要", "語言能力",
+}
 _INLINE = [
+    ("地址", re.compile(r"[一-鿿]{2,3}[市縣][一-鿿]{1,4}[區鄉鎮市][一-鿿\d]{1,10}(?:路|街|大道)[一-鿿\d\s之-]*?號")),
+    # 自傳常見的個人背景；只遮蔽所在的短句，保留同一段的工作內容
+    (
+        "家庭狀況",
+        re.compile(
+            r"[^，。；、！？\n]*(?:(?:已婚|未婚|離婚)(?!客|族|夫|者|人士)|家中排行|獨生[子女]|(?<!培)(?<!教)育有[一二兩三四五\d]"
+            r"|父(?:母|親)(?:經營|從事|是|為|皆|都)|母親(?:經營|從事|是|為))[^，。；、！？\n]*"
+        ),
+    ),
+    ("籍貫", re.compile(r"(?:(?:我|本人)(?:來自|是)|出生於|生長於|成長於)[一-鿿]{2,3}[市縣]人?")),
     ("Email", re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")),
     ("身分證", re.compile(r"(?<![A-Za-z0-9])[A-Z][12]\d{8}(?!\d)")),
     (
@@ -128,13 +151,50 @@ PERSONAL_LINE = re.compile(
 )
 
 
-def redact_pii(text: str) -> dict[str, Any]:
+def _cell_kind(line: str) -> str | None:
+    return next((k for k, p in _CELL_RE.items() if p.fullmatch(line)), "其他" if _OTHER_CELL.fullmatch(line) else None)
+
+
+def join_cells(text: str) -> str:
+    """把「姓名」「張志明」這種分成兩行的表格內容接回「姓名：張志明」。
+
+    也處理先列出所有標題、再依序列出內容的情況。
+    """
+    if not any(_cell_kind(ln) for ln in text.splitlines()):
+        return text
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    out, i = [], 0
+    while i < len(lines):
+        n = 0
+        while i + n < len(lines) and _cell_kind(lines[i + n]):
+            n += 1
+        if not n:
+            out.append(lines[i])
+            i += 1
+            continue
+        values = lines[i + n : i + 2 * n]
+        out += [f"{k.strip().rstrip(':：')}：{v.strip()}" for k, v in zip(lines[i : i + n], values)]
+        out += lines[i + len(values) : i + n]
+        i += n + len(values)
+    return "\n".join(out)
+
+
+def _looks_like_name(line: str) -> bool:
+    s = re.sub(r"(?<=[一-鿿])[ \u3000]+(?=[一-鿿])", "", line.strip())
+    if s in HEADINGS or s.lower() == "curriculum vitae":
+        return False
+    return bool(re.fullmatch(r"[一-鿿]{2,4}", s) or re.fullmatch(r"[A-Z][a-z]+(?:[ -][A-Z][a-z]+){1,2}", s))
+
+
+def redact_pii(text: str, title: str = "") -> dict[str, Any]:
+    """title：PDF 中字級最大的一行。側欄版面的第一行往往不是姓名，因此兩者都檢查。"""
     counts: dict[str, int] = {}
 
     def mark(kind: str) -> str:
         counts[kind] = counts.get(kind, 0) + 1
         return f"[已遮蔽:{kind}]"
 
+    text = join_cells(text)
     lines = [ln for ln in text.splitlines() if not PERSONAL_LINE.search(ln)]
     if len(lines) != len(text.splitlines()):
         counts["個人狀況"] = len(text.splitlines()) - len(lines)
@@ -144,11 +204,8 @@ def redact_pii(text: str) -> dict[str, Any]:
     names: list[str] = []
     has_label = bool(_LABEL_RE["姓名"].search(text))
     first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
-    if not has_label and (
-        re.fullmatch(r"[一-鿿]{2,4}", first) and first not in {"履歷", "個人履歷", "履歷表", "自傳"}
-        or re.fullmatch(r"[A-Z][a-z]+(?:[ -][A-Z][a-z]+){1,2}", first) and first.lower() != "curriculum vitae"
-    ):
-        names.append(first)
+    if not has_label:
+        names += [c.strip() for c in (title, first) if _looks_like_name(c)]
     names += [m.group(2).strip() for m in _LABEL_RE["姓名"].finditer(text)]
 
     for kind, pattern in _LABEL_RE.items():
@@ -173,17 +230,17 @@ def parse_resume(path: str) -> dict[str, Any]:
 
     flags: list[str] = []
     if p.suffix.lower() == ".pdf":
-        raw, hidden = read_pdf(p)
+        raw, hidden, title = read_pdf(p)
         if hidden:
             flags.append(f"偵測到 {len(hidden)} 段肉眼不可見的文字（已移除）")
             if any(INJECTION.search(h) for h in hidden):
                 flags.append("隱藏文字含疑似操縱 AI 的指令")
     else:
-        raw = p.read_text(encoding="utf-8")
+        raw, title = p.read_text(encoding="utf-8"), ""
 
     clean, more = strip_injection(raw)
     flags += more
-    redacted = redact_pii(clean)
+    redacted = redact_pii(clean, title)
     text = re.sub(r"\n{3,}", "\n\n", redacted["text"]).strip()
     if len(text) < 30:
         raise ValueError("履歷幾乎沒有可讀文字（可能是掃描圖檔，需先做 OCR）")

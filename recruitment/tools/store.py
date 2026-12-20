@@ -30,6 +30,9 @@ CREATE TABLE IF NOT EXISTS notifications(
   id INTEGER PRIMARY KEY, case_id TEXT NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS cases(
   case_id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS reviews(
+  id INTEGER PRIMARY KEY, case_id TEXT NOT NULL, candidate_id TEXT NOT NULL, request TEXT NOT NULL,
+  created_at TEXT NOT NULL, reply TEXT, decision TEXT, replied_at TEXT);
 CREATE TABLE IF NOT EXISTS audit(
   seq INTEGER PRIMARY KEY, case_id TEXT NOT NULL, ts TEXT NOT NULL, actor TEXT NOT NULL,
   event TEXT NOT NULL, unit TEXT NOT NULL, payload TEXT NOT NULL,
@@ -153,6 +156,13 @@ def read_audit(case_id: str) -> list[dict[str, Any]]:
     return [{**dict(r), "payload": json.loads(r["payload"])} for r in rows]
 
 
+def read_all_audit() -> list[dict[str, Any]]:
+    """跨案件的紀錄，供監督統計使用。"""
+    with connect() as c:
+        rows = c.execute("SELECT case_id,ts,actor,event,unit,payload FROM audit WHERE event!='route' ORDER BY seq").fetchall()
+    return [{**dict(r), "payload": json.loads(r["payload"])} for r in rows]
+
+
 def verify_audit() -> dict[str, Any]:
     prev, count = "GENESIS", 0
     with connect() as c:
@@ -164,6 +174,25 @@ def verify_audit() -> dict[str, Any]:
                 return {"ok": False, "broken_at": r["seq"], "count": count}
             prev, count = r["hash"], count + 1
     return {"ok": True, "broken_at": None, "count": count}
+
+
+# ── 候選人意見 ────────────────────────────────────────────────────────
+def add_review(case_id: str, candidate_id: str, request: str) -> int:
+    with connect() as c:
+        return c.execute(
+            "INSERT INTO reviews(case_id,candidate_id,request,created_at) VALUES(?,?,?,?)", (case_id, candidate_id, request, now())
+        ).lastrowid
+
+
+def reply_review(number: int, reply: str, decision: str | None) -> None:
+    with connect() as c:
+        c.execute("UPDATE reviews SET reply=?,decision=?,replied_at=? WHERE id=?", (reply, decision, now(), number))
+
+
+def list_reviews(case_id: str | None = None) -> list[dict[str, Any]]:
+    where, args = ("WHERE case_id=?", (case_id,)) if case_id else ("", ())
+    with connect() as c:
+        return [dict(r) for r in c.execute(f"SELECT * FROM reviews {where} ORDER BY id", args)]
 
 
 # ── 招募案清單 ────────────────────────────────────────────────────────
@@ -181,3 +210,4 @@ def delete_case(case_id: str) -> None:
     with connect() as c:
         c.execute("DELETE FROM cases WHERE case_id=?", (case_id,))
         c.execute("DELETE FROM notifications WHERE case_id=?", (case_id,))
+        c.execute("DELETE FROM reviews WHERE case_id=?", (case_id,))

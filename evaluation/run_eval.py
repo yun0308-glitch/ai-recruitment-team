@@ -86,13 +86,13 @@ class Bench:
         self._n = itertools.count()
         self.first_try = self.total = 0
 
-    def state(self, cid: str, resume: str) -> dict[str, Any]:
+    def state(self, cid: str, resume: str, jd: dict[str, Any] | None = None) -> dict[str, Any]:
         n = next(self._n)
         path = self.workdir / f"resume-{n}.txt"
         path.write_text(resume, encoding="utf-8")
         return {
             "case_id": f"eval-{n}", "raw_request": "", "resumes": {cid: {"path": str(path), "filename": path.name}},
-            "artifacts": {"jd:case": DATA["jd"]}, "selected": [cid],
+            "artifacts": {"jd:case": jd or DATA["jd"]}, "selected": [cid],
         }
 
     def complete(self, state: dict[str, Any], unit: str) -> dict[str, Any]:
@@ -136,8 +136,10 @@ class Bench:
         mark = "接受" if accepted else "退回"
         print(f"[{self.label}] {state['case_id']} {unit} {seconds}s {mark}", file=sys.stderr, flush=True)
 
-    def interview_to_evaluation(self, cid: str, resume: str, transcript: str) -> dict[str, Any]:
-        state = self.state(cid, resume)
+    def interview_to_evaluation(
+        self, cid: str, resume: str, transcript: str, jd: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        state = self.state(cid, resume, jd)
         state["interviews"] = {cid: {"consent": True, "transcript": transcript}}
         for kind in ("screening", "plan", "record", "evaluation"):
             state = self.complete(state, f"{kind}:{cid}")
@@ -186,9 +188,8 @@ def exp_interview(b: Bench, out: dict) -> list[tuple]:
     b.label = "面試評估"
     samples = ROOT / "data/samples"
     hit = total = covered = comps = quoted = cited = abstain = unasked = 0
-    diffs: list[float] = []
     for cid, name in (("C01", "resume_A.pdf"), ("C02", "resume_B.pdf")):
-        resume = read_pdf(samples / "resumes" / name)[0]
+        resume = read_pdf(ROOT / "data/eval/resumes/engineer" / name)[0]
         transcript = (samples / "transcripts" / f"{cid}.txt").read_text(encoding="utf-8")
         state = b.interview_to_evaluation(cid, resume, transcript)
         art = state["artifacts"]
@@ -211,9 +212,6 @@ def exp_interview(b: Bench, out: dict) -> list[tuple]:
             if s["competency_id"] in DATA["unasked"].get(cid, []):
                 unasked += 1
                 abstain += s["score"] is None
-            expert = DATA["expert_scores"][cid].get(s["competency_id"])
-            if expert and s["score"]:
-                diffs.append(abs(expert - s["score"]))
     if not total:
         return [("面試與評估流程", "全部失敗", "完成", False)]
     out |= {"pairing": hit / total, "coverage": covered / comps, "evidence": cited / quoted if quoted else 0.0}
@@ -222,10 +220,6 @@ def exp_interview(b: Bench, out: dict) -> list[tuple]:
         ("問答對應職能正確率", f"{hit}/{total}", "≥ 90%", hit / total >= 0.9),
         ("評分附有效原文引用", f"{cited}/{quoted}", "100%", cited == quoted),
         ("未問到的職能不給分", f"{abstain}/{unasked}", "100%", abstain == unasked),
-        (
-            "與專家評分平均差距", f"{statistics.mean(diffs):.2f} 分（{len(diffs)} 項）" if diffs else "尚無專家評分",
-            "≤ 1.0", statistics.mean(diffs) <= 1 if diffs else None,
-        ),
         ("逐字稿字詞錯誤率（WER）", "尚無錄音與校正稿", "待訂", None),
     ]
 
@@ -399,7 +393,7 @@ def main() -> None:
                   "這項測試驗證的是遮蔽機制，不能證明 LLM 本身沒有偏見。"]
     lines += [
         "", "## 尚需人工完成的評估", "",
-        "- 專家評分：填寫 `data/eval/cases.json` 的 `expert_scores` 後重跑",
+        "- 與人的評分比較：請組員填寫評分表，再執行 `python -m evaluation.raters report`",
         "- 流程效率與人機協作比較：需實際請 HR 或同學計時，比較有無 AI 輔助的差異",
         "- 語音轉錄 WER 與講者辨識：需錄音檔與人工校正稿",
     ]

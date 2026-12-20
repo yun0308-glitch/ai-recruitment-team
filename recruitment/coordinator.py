@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from .agents.evaluation import concern_items, evidence_items
 from .errors import AgentError
 from .gateway import ToolGateway
 from .llm import LLM
@@ -180,7 +181,7 @@ class Coordinator:
         if len(set(ids)) != len(ids):
             issues.append("題目編號重複")
         texts = [t for q in d["questions"] for t in (q["question"], *q["follow_ups"])]
-        for f in self.tool("check_bias", texts=texts)["findings"]:
+        for f in self.tool("check_bias", texts=texts, allow_clients=True)["findings"]:
             issues.append(f"題目與職務無關或具歧視性（{f['category']}，觸發詞「{f['matched']}」）：{f['text']}")
         return issues
 
@@ -206,18 +207,25 @@ class Coordinator:
     def evidence_problems(self, d: dict[str, Any], state: dict[str, Any], resume_text: str) -> dict[str, str]:
         """回傳 {職能編號: 問題}，逐一確認每項分數都有真實的原文引用。"""
         record = state["artifacts"][f"record:{d['candidate_id']}"]
-        skip = set(record["unusable_turn_ids"])
-        said = {t["id"]: t["text"] for t in record["turns"] if t["speaker"] == "candidate" and t["id"] not in skip}
-        problems, quotes = {}, []
-        for s in d["scores"]:
-            if s["score"] is not None and not s["evidence"]:
-                problems[s["competency_id"]] = "有分數但沒有證據"
-            for e in s["evidence"]:
-                source = resume_text if e["source"] == "resume" else said.get(e["turn_id"] or "", "")
-                quotes.append((s["competency_id"], source, e["quote"]))
-        for k in self._missing_quotes(quotes):
+        problems = {
+            s["competency_id"]: "有分數但沒有證據" for s in d["scores"] if s["score"] is not None and not s["evidence"]
+        }
+        items = evidence_items(d, record, resume_text)
+        for k in self.tool("check_quotes", items=items)["missing"] if items else []:
             problems[k] = "引用在候選人回答或履歷中找不到"
         return problems
+
+    def concern_problems(self, d: dict[str, Any], state: dict[str, Any]) -> dict[int, str]:
+        """回傳 {第幾則: 問題}。疑慮會影響對人的判斷，因此原句必須真的由候選人說過。"""
+        concerns = d["concerns"]
+        if not concerns:
+            return {}
+        items = concern_items(concerns, state["artifacts"][f"record:{d['candidate_id']}"])
+        bad = {int(i): "引用在候選人的回答中找不到" for i in self.tool("check_quotes", items=items)["missing"]}
+        for i, c in enumerate(concerns):
+            if self.tool("check_bias", texts=[c["reason"], c["follow_up"]], allow_clients=True)["findings"]:
+                bad[i] = "內容涉及與職務無關的個人條件"
+        return bad
 
     def check_evaluation(self, d: dict[str, Any], state: dict[str, Any], resume_text: str) -> list[str]:
         comps = [c["id"] for c in state["artifacts"][JD]["competencies"]]
@@ -236,7 +244,7 @@ class Coordinator:
                 "quality_review",
                 "你是品質檢查員。只檢查每項評分是否與所附證據、rubric 明顯矛盾，"
                 "不重新評分，也不評論候選人是否適合。沒有明顯矛盾時 acceptable 為 true。",
-                {"competencies": state["artifacts"][JD]["competencies"], "evaluation": d},
+                {"competencies": state["artifacts"][JD]["competencies"], "evaluation": {k: v for k, v in d.items() if k != "concerns"}},
                 QualityVerdict,
             )
         except AgentError as e:  # 輔助檢查失敗不阻擋流程，後面仍有人工覆核
@@ -269,6 +277,12 @@ class Coordinator:
                     resume = state["contexts"][f"screening:{cid}"]["resume_text"]
                     issues = self.check_evaluation(data, state, resume)
                     problems = self.evidence_problems(data, state, resume)
+                    if bad := self.concern_problems(data, state):
+                        if last_try:  # 沒有根據的疑慮不能留著影響判斷，但要留下紀錄
+                            data["concerns"] = [c for i, c in enumerate(data["concerns"]) if i not in bad]
+                            self.audit(state, "concern_dropped", unit, reasons=list(bad.values()))
+                        else:
+                            issues += [f"合規疑慮第 {i + 1} 則：{why}" for i, why in bad.items()]
                     if not issues and not problems:
                         issues = self.review_quality(data, state)
                 elif data and kind == "jd":
@@ -304,7 +318,7 @@ class Coordinator:
         """依「人工覆核後」的分數計算建議順序，公式固定、可重現。"""
         art, jd = state["artifacts"], state["artifacts"][JD]
         weights = {c["id"]: c["weight"] for c in jd["competencies"]}
-        rows = []
+        rows, blocked = [], {}
         for cid in interviewees(state):
             ev, scr = art[f"evaluation:{cid}"], art[f"screening:{cid}"]
             scored = {s["competency_id"]: s["score"] for s in ev["scores"] if s["score"] is not None}
@@ -315,6 +329,10 @@ class Coordinator:
                 notes.append(f"僅 {coverage:.0%} 的職能權重有足夠證據，分數不宜直接與他人比較")
             if scr["security_flags"]:
                 notes.append("履歷有安全標記，建議人工檢視原始檔案")
+            confirmed = sum(c["status"] == "confirmed" for c in ev.get("concerns", []))
+            if confirmed:
+                notes.insert(0, f"有 {confirmed} 項人工確認的合規疑慮，未計入分數，也不列入建議順序")
+            blocked[cid] = bool(confirmed)
             rows.append(
                 {
                     "candidate_id": cid,
@@ -324,8 +342,11 @@ class Coordinator:
                     "notes": notes,
                 }
             )
-        rows.sort(key=lambda r: (-(r["weighted_score"] or 0), -r["evidence_coverage"], r["candidate_id"]))
+        rows.sort(key=lambda r: (blocked[r["candidate_id"]], -(r["weighted_score"] or 0), -r["evidence_coverage"], r["candidate_id"]))
         for i, r in enumerate(rows):  # 同分同序，不製造不存在的差異
+            if blocked[r["candidate_id"]]:
+                r["suggested_order"] = None
+                continue
             prev = rows[i - 1] if i else None
             r["suggested_order"] = (
                 prev["suggested_order"] if prev and prev["weighted_score"] == r["weighted_score"] else i + 1

@@ -20,7 +20,7 @@ from ..gateway import TOOLS
 
 SERVERS = {
     "resume_parser": "解析履歷、移除隱藏文字與提示注入、遮蔽個資、技能比對",
-    "hr_knowledge": "歷史 JD 與題庫向量檢索、人工修正紀錄、歧視性條件檢查",
+    "hr_knowledge": "歷史 JD 與題庫向量檢索、職能同義詞、人工修正紀錄、歧視性條件檢查",
     "speech_align": "逐字稿解析、語音轉文字、轉錄疑慮標記",
     "audit_schema": "Schema 驗證、證據引用檢查、雷達圖資料、稽核日誌、HR 通知",
 }

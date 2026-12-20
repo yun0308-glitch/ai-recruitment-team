@@ -1,0 +1,163 @@
+{
+  "title": "銀行理財專員",
+  "summary": "負責開發與維護高資產客戶，依客戶需求規劃資產配置並遵守法規",
+  "required_skills": [
+    {
+      "name": "客戶開發與維護",
+      "source_quote": "分行要找一位理財專員，負責開發與維護高資產客戶，也要能跨部門溝通"
+    },
+    {
+      "name": "溝通協作",
+      "source_quote": "分行要找一位理財專員，負責開發與維護高資產客戶，也要能跨部門溝通"
+    },
+    {
+      "name": "信託證照",
+      "source_quote": "必須有信託和保險證照，熟悉 KYC 與法遵要求，有 3 年以上理財業務經驗"
+    },
+    {
+      "name": "保險證照",
+      "source_quote": "必須有信託和保險證照，熟悉 KYC 與法遵要求，有 3 年以上理財業務經驗"
+    },
+    {
+      "name": "KYC 與風險評估",
+      "source_quote": "必須有信託和保險證照，熟悉 KYC 與法遵要求，有 3 年以上理財業務經驗"
+    },
+    {
+      "name": "法規遵循",
+      "source_quote": "必須有信託和保險證照，熟悉 KYC 與法遵要求，有 3 年以上理財業務經驗"
+    },
+    {
+      "name": "理財規劃",
+      "source_quote": "必須有信託和保險證照，熟悉 KYC 與法遵要求，有 3 年以上理財業務經驗"
+    }
+  ],
+  "preferred_skills": [
+    {
+      "name": "投資型商品",
+      "source_quote": "有投資型保單銷售經驗或英文流利加分"
+    },
+    {
+      "name": "英文",
+      "source_quote": "有投資型保單銷售經驗或英文流利加分"
+    }
+  ],
+  "min_years": 3.0,
+  "competencies": [
+    {
+      "id": "K1",
+      "name": "客戶開發與關係維護",
+      "description": "開發新客戶並長期維護信任關係",
+      "weight": 0.3,
+      "rubric": [
+        {
+          "score": 1,
+          "description": "無法說明如何開發或維護客戶"
+        },
+        {
+          "score": 2,
+          "description": "只概略描述，說不清楚自己的做法"
+        },
+        {
+          "score": 3,
+          "description": "能說明自己的開發或維護做法，並有一個具體例子"
+        },
+        {
+          "score": 4,
+          "description": "做法有系統，並有具體成果或數字"
+        },
+        {
+          "score": 5,
+          "description": "做法有系統、成果具體，並能說明如何依客戶需求調整或取捨"
+        }
+      ]
+    },
+    {
+      "id": "K2",
+      "name": "理財規劃與商品知識",
+      "description": "依客戶目標與風險承受度規劃資產配置，並說明商品風險",
+      "weight": 0.25,
+      "rubric": [
+        {
+          "score": 1,
+          "description": "無法說明如何規劃，或建議與客戶需求無關"
+        },
+        {
+          "score": 2,
+          "description": "只提到商品或話術，沒有依客戶狀況規劃"
+        },
+        {
+          "score": 3,
+          "description": "能依客戶目標說明配置方式"
+        },
+        {
+          "score": 4,
+          "description": "除配置方式外，還能說明商品風險或比例的理由"
+        },
+        {
+          "score": 5,
+          "description": "能說明需求、比例理由、風險與取捨，並向客戶解釋清楚"
+        }
+      ]
+    },
+    {
+      "id": "K3",
+      "name": "法規遵循與風險評估",
+      "description": "落實 KYC 與風險評估，遇到業績壓力仍遵守規定",
+      "weight": 0.3,
+      "rubric": [
+        {
+          "score": 1,
+          "description": "描述了違反規定的做法，或認為規定可以規避"
+        },
+        {
+          "score": 2,
+          "description": "知道有規定，但說不清楚如何落實"
+        },
+        {
+          "score": 3,
+          "description": "能說明遵守規定的基本做法"
+        },
+        {
+          "score": 4,
+          "description": "能舉出實際情境，說明如何拒絕或處理不合適的交易"
+        },
+        {
+          "score": 5,
+          "description": "能舉出實際情境，並說明留存紀錄、通報，或放棄利益的取捨"
+        }
+      ]
+    },
+    {
+      "id": "K4",
+      "name": "跨部門溝通協作",
+      "description": "與不同職能的夥伴釐清需求並推動事情完成",
+      "weight": 0.15,
+      "rubric": [
+        {
+          "score": 1,
+          "description": "無法舉出合作或溝通的例子"
+        },
+        {
+          "score": 2,
+          "description": "有例子，但沒有說明自己做了什麼或結果如何"
+        },
+        {
+          "score": 3,
+          "description": "能說明自己的做法與大致結果"
+        },
+        {
+          "score": 4,
+          "description": "能說明做法，並有具體成果"
+        },
+        {
+          "score": 5,
+          "description": "能說明做法、成果，並讓改善持續或擴大"
+        }
+      ]
+    }
+  ],
+  "clarification_questions": [],
+  "warnings": [
+    "已排除可能違反就業歧視規定的條件（性別）：希望女性，未婚尤佳"
+  ]
+}

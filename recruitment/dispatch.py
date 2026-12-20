@@ -32,7 +32,7 @@ class Dispatcher:
             if self._remote:
                 result = self._remote.run(agent, case_id, unit, task)
             else:
-                result = self._agents[agent].run(task)
+                result = self._agents[agent].execute(task)
         except AgentError as e:
             result = {"error": str(e), "retryable": e.retryable}
         except Exception as e:  # 未預期的錯誤也不可讓整個招募案中斷

@@ -11,7 +11,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from .tools.bias import check_bias
-from .tools.skills import find_skills, patterns_for
+from .tools.skills import UNREAD, find_skills, patterns_for
 from .tools.textutil import similarity
 
 # 職能名稱 -> (說明, 相關技能, 技術題, 情境題)
@@ -41,6 +41,21 @@ COMPETENCIES: dict[str, tuple[str, list[str], str]] = {
         ["金融領域知識"],
         "處理金融交易時，你如何避免重複扣款並確保交易一致性？",
     ),
+    "客戶開發與關係維護": (
+        "開發新客戶並長期維護信任關係",
+        ["客戶開發與維護"],
+        "請分享你開發並長期維護一位重要客戶的經驗，你做了什麼？",
+    ),
+    "理財規劃與商品知識": (
+        "依客戶目標與風險承受度規劃資產配置，並說明商品風險",
+        ["理財規劃", "投資型商品", "信託證照", "保險證照"],
+        "請說明一次你替客戶規劃資產配置的過程，如何決定商品比例？",
+    ),
+    "法規遵循與風險評估": (
+        "落實 KYC 與風險評估，遇到業績壓力仍遵守規定",
+        ["KYC 與風險評估", "法規遵循"],
+        "如果客戶想買超過自己風險屬性的商品，你會怎麼處理？",
+    ),
     "跨部門溝通協作": (
         "與不同職能的夥伴釐清需求並推動事情完成",
         ["溝通協作"],
@@ -51,8 +66,42 @@ PREFERRED = re.compile(r"加分|尤佳|優先|nice to have|preferred|plus", re.I
 HEDGE = re.compile(r"不太(?:熟|清楚|確定)|沒有(?:實際|相關)?(?:經驗|做過|碰過)|沒用過|不清楚|不知道|只有看過")
 
 
+# 出現這些字的子句視為徵才條件
+CUE = re.compile(r"需要|必須|要求|負責|熟悉|精通|擅長|具備|具有|(?<![社機協])會|經驗|證照|執照|能力|流利|加分|尤佳|優先")
+# 去掉後仍有內容，才算是看不懂的條件
+FILLER = re.compile(
+    r"需要|必須|要求|負責|熟悉|精通|擅長|具備|具有|相關|經驗|能力|流利|加分|尤佳|優先|開發|維護|設計|分析|管理|處理|使用|以上|至少"
+    r"|\d+\s*年|工程師|分析師|經理|專員|設計師|[並有會者和與及或的等為佳\s（）()]"
+)
+
+
+def unread_conditions(text: str) -> list[str]:
+    """找出規則引擎看不懂的徵才條件。寧可多提醒，也不要默默漏掉。"""
+    out = []
+    for s in _sentences(text):
+        if check_bias([s])["findings"]:
+            continue
+        for clause in re.split(r"[，,]", s):
+            if not CUE.search(clause):
+                continue
+            for item in re.split(r"、|和|及|或|與", clause):
+                if not find_skills(item) and len(FILLER.sub("", item)) >= 2:
+                    out.append(re.sub(r"^(?:需要|必須|要求|負責|熟悉|精通|具備|具有|有|會)+", "", item.strip()))
+    return list(dict.fromkeys(out))
+
+
 def _sentences(text: str) -> list[str]:
     return [s.strip() for s in re.split(r"[。；;\n!?！？]", text) if s.strip()]
+
+
+# 離線模式的合規疑慮關鍵字：(說法, 可能涉及的問題, 追問)
+RISKY = [
+    (re.compile(r"空白.{0,10}簽|簽.{0,6}空白"), "文件內容可能在簽署後才填寫，需確認客戶是否知情", "請說明文件從填寫到簽名的完整流程，客戶如何確認內容？"),
+    (re.compile(r"問卷.{0,6}重填|重填.{0,6}問卷"), "風險評估結果可能被調整以符合商品，需確認重填的原因", "在什麼情況下會請客戶重新填寫問卷？依據是什麼？"),
+    (re.compile(r"(?:代替|替|幫).{0,6}(?:簽名|代簽)|代簽"), "可能由他人代為簽署，需確認是否取得授權", "請說明當時由誰簽名，以及如何取得授權？"),
+    (re.compile(r"保證.{0,6}(?:獲利|賺|保本|不會賠)"), "可能對報酬做出不當保證，需確認實際說法", "請還原你當時如何向客戶說明風險與報酬？"),
+]
+REFUSED = re.compile(r"不會讓|不能|不可以|拒絕|沒有答應|通報|制止")
 
 
 class MockLLM:
@@ -76,9 +125,11 @@ class MockLLM:
                     target = preferred if PREFERRED.search(clause) else required
                     target.setdefault(skill, s)
         preferred = {k: v for k, v in preferred.items() if k not in required}
+        if unread := unread_conditions(text):
+            warnings.append(f"{UNREAD}，沒有列入比對：{'、'.join(unread)}。因此不計算適配度，請接上真正的 AI 再判斷")
 
         years = re.search(r"(\d+)\s*年(?:以上)?", text)
-        title = re.search(r"(?:徵|招募|招聘|找|需要)(?:一位|一名|1\s*位|1\s*名)?\s*([^，。,\n]{2,30}?(?:工程師|分析師|經理|專員|設計師))", text)
+        title = re.search(r"(?:徵|招募|招聘|找|需要)(?:一位|一名|1\s*位|1\s*名)?\s*([^，。,\n]{2,30}?(?:師|員|經理|助理|主管))", text)
         mentioned = set(required) | set(preferred)
         picked = [n for n, (_, skills, _) in COMPETENCIES.items() if mentioned & set(skills)][:6]
 
@@ -173,7 +224,7 @@ class MockLLM:
         for c in jd["competencies"]:
             _, skills, text = COMPETENCIES.get(c["name"], ("", [], f"請分享一個能展現「{c['name']}」的實際經驗。"))
             related = [m for m in scr["skill_matches"] if m["skill"] in skills and m["status"] == "matched"]
-            kind = "situational" if c["name"] in ("跨部門溝通協作", "金融業務理解") else "technical"
+            kind = "situational" if c["name"] in ("跨部門溝通協作", "金融業務理解", "法規遵循與風險評估") else "technical"
             purpose = f"依履歷中的 {related[0]['skill']} 經驗深入確認" if related else "履歷佐證有限，需由面試確認"
             add(kind, text, c["id"], "結果如何衡量？", purpose)
         for m in scr["skill_matches"]:
@@ -259,6 +310,18 @@ class MockLLM:
             "summary_strengths": [names[s["competency_id"]] for s in scores if (s["score"] or 0) >= 4],
             "summary_gaps": [names[s["competency_id"]] for s in scores if s["score"] and s["score"] <= 2],
         }
+
+    # 5b. 合規疑慮：只認得少數寫死的說法
+    def _concern_review(self, p: dict[str, Any]) -> dict[str, Any]:
+        found = []
+        for a in (a for qa in p["qa"] for a in qa["answers"]):
+            if REFUSED.search(a["text"]):
+                continue
+            for s in _sentences(a["text"]):
+                hit = next(((why, ask) for pat, why, ask in RISKY if pat.search(s)), None)
+                if hit:
+                    found.append({"turn_id": a["turn_id"], "quote": s, "reason": hit[0], "follow_up": hit[1]})
+        return {"concerns": found}
 
     # 6. Coordinator 的內容品質檢查
     def _quality_review(self, p: dict[str, Any]) -> dict[str, Any]:

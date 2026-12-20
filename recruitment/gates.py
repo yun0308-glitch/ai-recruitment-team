@@ -121,7 +121,7 @@ class Gates:
         r = self.ask("gate_screening", "HR", view, check)
         for c in people:  # 人工判斷與適配度明顯不同時，保留為後續參考案例
             fit = state["artifacts"][f"screening:{c}"]["fit_score"]
-            if r[c]["interview"] != (fit >= 50):
+            if fit is not None and r[c]["interview"] != (fit >= 50):
                 self.co.tool(
                     "save_correction", kind="screening", before={"fit_score": fit},
                     after={"interview": r[c]["interview"]}, reason=r[c]["reason"],
@@ -255,6 +255,7 @@ class Gates:
         people = self._pending(state, "evaluation")
         jd = state["artifacts"][JD]
         comps = {c["id"] for c in jd["competencies"]}
+        evs = {c: state["artifacts"][f"evaluation:{c}"] for c in people}
 
         def check(r: Response) -> list[str]:
             errors = _per_person(r, people)
@@ -263,6 +264,16 @@ class Gates:
                     errors.append(f"{c}：action 必須是 approve、adjust 或 reject")
                     continue
                 errors += _reason(r[c], c)
+                own = r[c].get("own_scores")
+                if own is not None and (not isinstance(own, dict) or set(own) != comps or any(v not in (None, 1, 2, 3, 4, 5) for v in own.values())):
+                    errors.append(f"{c}：自己評的分數必須涵蓋每項職能，且為 1 到 5 分")
+                found = evs[c].get("concerns", [])
+                if r[c]["action"] != "reject" and found:
+                    given = r[c].get("concerns") or []
+                    if len(given) != len(found) or any(h.get("status") not in ("confirmed", "cleared", "dismissed") for h in given):
+                        errors.append(f"{c}：每一項合規疑慮都要選擇處理結果")
+                    for i, h in enumerate(given, 1):
+                        errors += _reason({"reason": h.get("note")}, f"{c} 合規疑慮 {i}")
                 if r[c]["action"] == "adjust":
                     if not r[c].get("adjustments"):
                         errors.append(f"{c}：請至少調整一項分數")
@@ -272,21 +283,27 @@ class Gates:
                         errors += _reason(a, f"{c} {a.get('competency_id')}")
             return errors
 
-        evs = {c: state["artifacts"][f"evaluation:{c}"] for c in people}
         view = {
             "evaluations": evs,
             "records": {c: state["artifacts"][f"record:{c}"] for c in people},
             "radar": {c: self.co.tool("build_radar", jd=jd, evaluation=evs[c]) for c in people},
         }
         r = self.ask("gate_evaluation", "HR／面試官", view, check)
+        # 面試官先獨立評分時，一併記下當時的 AI 分數，之後才能比較兩者差距
+        r = {
+            c: {**r[c], "ai_scores": {s["competency_id"]: s["score"] for s in evs[c]["scores"]}} if r[c].get("own_scores") else r[c]
+            for c in people
+        }
         up = {**self.record(state, "gate_evaluation", "HR／面試官", r), "artifacts": {}, "feedback": {}, "attempts": {}, "approved": {}}
         for c in people:
             unit = f"evaluation:{c}"
             if r[c]["action"] == "reject":
                 self._redo(up, unit, r[c]["reason"])
                 continue
+            ev = deepcopy(evs[c])
+            for found, h in zip(ev.get("concerns", []), r[c].get("concerns") or []):
+                found |= {"status": h["status"], "note": h["note"].strip()}
             if r[c]["action"] == "adjust":
-                ev = deepcopy(evs[c])
                 for a in r[c]["adjustments"]:
                     s = next(x for x in ev["scores"] if x["competency_id"] == a["competency_id"])
                     self.co.tool(
@@ -297,17 +314,21 @@ class Gates:
                     note = f"人工覆核調整（{s['score']} → {a['score']}）：{a['reason']}"
                     s["uncertainty"] = "；".join(x for x in (s["uncertainty"], note) if x)
                     s["score"] = a["score"]
-                up["artifacts"][unit] = ev
+            up["artifacts"][unit] = ev
             up["approved"][unit] = True
         return up
 
     # ── 最終決策 ───────────────────────────────────────────────────────
     def gate_final(self, state: dict[str, Any]) -> dict[str, Any]:
         people = interviewees(state)
+        evs = {c: state["artifacts"][f"evaluation:{c}"] for c in people}
 
         def check(r: Response) -> list[str]:
             errors = _per_person(r, people)
             for c in people if not errors else []:
+                concern = any(x.get("status") == "confirmed" for x in evs[c].get("concerns", []))
+                if r[c].get("decision") == "hire" and concern and r[c].get("acknowledged") is not True:
+                    errors.append(f"{c}：有已確認的合規疑慮，錄用前請勾選知悉")
                 if r[c].get("decision") not in ("hire", "reject", "hold"):
                     errors.append(f"{c}：decision 必須是 hire、reject 或 hold")
                 errors += _reason(r[c], c)
@@ -315,7 +336,7 @@ class Gates:
 
         view = {
             "report": state["artifacts"]["final:case"],
-            "evaluations": {c: state["artifacts"][f"evaluation:{c}"] for c in people},
+            "evaluations": evs,
         }
         r = self.ask("gate_final", "HR", view, check)
         return {**self.record(state, "gate_final", "HR", r), "approved": {"final:case": True}}

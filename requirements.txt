@@ -17,6 +17,7 @@ uvicorn>=0.58
 # 介面與測試
 streamlit>=1.68
 plotly>=7.2
+openpyxl>=3.1
 pytest>=9
 # 選用：面試錄音轉文字（不安裝則使用文字逐字稿）
 # faster-whisper

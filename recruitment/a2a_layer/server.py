@@ -13,12 +13,14 @@ from a2a.server.events import EventQueue
 from a2a.server.request_handlers import DefaultRequestHandler
 from a2a.server.routes import create_agent_card_routes, create_jsonrpc_routes
 from a2a.server.tasks import InMemoryTaskStore, TaskUpdater
-from a2a.types.a2a_pb2 import AgentCapabilities, AgentCard, AgentInterface, AgentSkill
+from a2a.types.a2a_pb2 import AgentCapabilities, AgentCard, AgentExtension, AgentInterface, AgentSkill
+from google.protobuf.json_format import ParseDict
 from starlette.applications import Starlette
 from starlette.routing import Mount
 
 from ..agents import SPECIALISTS, Agent
 from ..config import Settings
+from ..contracts import CONTRACT_URI, check_task, describe
 from ..errors import AgentError
 from ..gateway import ToolGateway
 from ..llm import build_llm
@@ -43,7 +45,8 @@ class SpecialistExecutor(AgentExecutor):
             parts = get_data_parts(context.message.parts)
             if len(parts) != 1 or not isinstance(parts[0], dict):
                 raise AgentError("A2A 訊息必須包含一個 JSON data part", retryable=False)
-            result = await asyncio.to_thread(self.agent.run, parts[0])
+            check_task(self.agent.name, parts[0])
+            result = await asyncio.to_thread(self.agent.execute, parts[0])
         except Exception as e:
             known = isinstance(e, AgentError)
             message = updater.new_agent_message(
@@ -64,6 +67,10 @@ class SpecialistExecutor(AgentExecutor):
 
 
 def build_card(agent: Agent, base_url: str) -> AgentCard:
+    contract = AgentExtension(
+        uri=CONTRACT_URI, description="輸入 Task 與輸出 Artifact 的 JSON Schema；不符合輸入契約的委派會被拒絕",
+    )
+    ParseDict(describe(agent.name), contract.params)
     return AgentCard(
         name=agent.name,
         description=agent.description,
@@ -73,7 +80,7 @@ def build_card(agent: Agent, base_url: str) -> AgentCard:
                 url=f"{base_url}/agents/{agent.name}/", protocol_binding="JSONRPC", protocol_version="1.0"
             )
         ],
-        capabilities=AgentCapabilities(streaming=True),
+        capabilities=AgentCapabilities(streaming=True, extensions=[contract]),
         default_input_modes=[JSON],
         default_output_modes=[JSON],
         skills=[AgentSkill(id=agent.name, name=agent.name, description=agent.description, tags=["recruitment"])],

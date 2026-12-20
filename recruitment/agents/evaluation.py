@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..schemas import EvaluationReport
+from ..schemas import ConcernReview, EvaluationAnalysis
 from .base import Agent
 
 
@@ -29,9 +29,46 @@ def usable_answers(record: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
+def candidate_turns(record: dict[str, Any]) -> dict[str, str]:
+    skip = set(record["unusable_turn_ids"])
+    return {t["id"]: t["text"] for t in record["turns"] if t["speaker"] == "candidate" and t["id"] not in skip}
+
+
+def concern_items(concerns: list[dict[str, Any]], record: dict[str, Any]) -> list[dict[str, str]]:
+    """label 是疑慮在清單中的位置，方便找出沒有根據的那一則。"""
+    said = candidate_turns(record)
+    return [{"label": str(i), "source": said.get(c["turn_id"], ""), "quote": c["quote"]} for i, c in enumerate(concerns)]
+
+
+def evidence_items(report: dict[str, Any], record: dict[str, Any], resume_text: str) -> list[dict[str, str]]:
+    """每則引用與它應該出自的原文；引用面試官或不可用的發言時，原文視為空白。"""
+    said = candidate_turns(record)
+    return [
+        {
+            "label": s["competency_id"],
+            "source": resume_text if e["source"] == "resume" else said.get(e["turn_id"] or "", ""),
+            "quote": e["quote"],
+        }
+        for s in report["scores"]
+        for e in s["evidence"]
+    ]
+
+
+CONCERN_PROMPT = """你協助面試官檢視面試內容，找出候選人描述「自己做過，或表示會這樣做」，而且可能違反法規、公司內控或專業倫理的做法，供面試官追問。
+
+規則：
+1. 只看做法是否適當，不看能力。經驗不足、回答含糊、不熟悉、業績普通、與人意見不同，都不是疑慮。
+2. 候選人拒絕、制止、通報，或只是轉述別人的不當做法時，不是他的疑慮。
+3. quote 必須逐字引用候選人的一段原句，並標明 turn_id。
+4. reason 說明可能涉及的問題，使用「可能」「需確認」等措辭；不可斷定違法、不可評論人品，也不可引用你不確定的法條。
+5. follow_up 是一個中性、開放的追問，讓候選人有機會說明，不可預設他有錯。
+6. 逐句檢查每一段回答。同一段回答可能有不只一種做法需要追問，不同的做法必須分開列；同一件事只列一次。沒有疑慮就回傳空清單，不要為了有內容而湊數。
+7. 性別、年齡、婚育、宗教等與職務無關的資訊不可作為疑慮。"""
+
+
 class EvaluationAgent(Agent):
     name = "evaluation"
-    description = "依已核准 JD 的職能標準，從問答紀錄整理證據、分數、優劣勢與不確定處"
+    description = "依已核准 JD 的職能標準，從問答紀錄整理證據、分數、優劣勢與不確定處，並另外標示需要追問的合規疑慮"
     system_prompt = """你是評估專員，依 JD 的 rubric 整理候選人各項職能的表現，供 HR 與面試官覆核。
 
 規則：
@@ -43,19 +80,33 @@ class EvaluationAgent(Agent):
 6. 不做錄用、淘汰或排名建議。"""
 
     def run(self, task: dict[str, Any]) -> dict[str, Any]:
-        output = self.ask(
-            "evaluation",
-            {
-                "candidate_id": task["candidate_id"],
-                "jd": task["jd"],
-                "scoring_guides": [
-                    {k: q[k] for k in ("id", "competency_ids", "scoring_guide")} for q in task["plan"]["questions"]
-                ],
-                "qa": usable_answers(task["record"]),
-                "resume_text": task["resume_text"],
-                "corrections": self.tool("get_corrections", kind="evaluation")["results"],
-                "feedback": task["feedback"],
-            },
-            EvaluationReport,
-        )
-        return {"output": output, "context": {}}
+        payload = {
+            "candidate_id": task["candidate_id"],
+            "jd": task["jd"],
+            "scoring_guides": [
+                {k: q[k] for k in ("id", "competency_ids", "scoring_guide")} for q in task["plan"]["questions"]
+            ],
+            "qa": usable_answers(task["record"]),
+            "resume_text": task["resume_text"],
+            "corrections": self.tool("get_corrections", kind="evaluation")["results"],
+            "feedback": task["feedback"],
+        }
+        output = self.ask("evaluation", payload, EvaluationAnalysis)
+        # 交件前自我檢查引用，有問題只自行修正一次；Coordinator 收件時仍會獨立再查
+        if missing := self._missing_quotes(output, task):
+            notes = [f"{k}：引用在候選人回答或履歷中找不到，請改用原句或將 score 設為 null" for k in missing]
+            output = self.ask("evaluation", {**payload, "feedback": [*task["feedback"], *notes]}, EvaluationAnalysis)
+        output["concerns"] = self.find_concerns(task["jd"], task["record"], task["feedback"])
+        return {"output": output, "context": {"self_corrected": missing}}
+
+    def find_concerns(self, jd: dict[str, Any], record: dict[str, Any], feedback: list[str] = ()) -> list[dict[str, Any]]:
+        """獨立於評分的另一次詢問：評分看表現好壞，這裡只看做法是否需要追問，兩者不互相影響。"""
+        payload = {
+            "candidate_id": record["candidate_id"], "job": {"title": jd["title"], "summary": jd["summary"]},
+            "qa": usable_answers(record), "feedback": list(feedback),
+        }
+        return self.ask("concern_review", payload, ConcernReview, CONCERN_PROMPT)["concerns"]
+
+    def _missing_quotes(self, output: dict[str, Any], task: dict[str, Any]) -> list[str]:
+        items = evidence_items(output, task["record"], task["resume_text"])
+        return sorted(set(self.tool("check_quotes", items=items)["missing"])) if items else []

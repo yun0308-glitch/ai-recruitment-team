@@ -8,8 +8,10 @@ import httpx
 import pytest
 import uvicorn
 
+from recruitment.a2a_layer.client import A2AAgentClient
 from recruitment.agents import SPECIALISTS
 from recruitment.config import ROOT
+from recruitment.contracts import CONTRACTS
 from recruitment.errors import AgentError
 from recruitment.faults import FaultyLLM
 from recruitment.gateway import ToolGateway
@@ -25,6 +27,15 @@ def test_mcp_full_flow(settings):
         seen, _ = drive(s)
         assert seen == ALL_GATES
         assert set(s.gateway._mcp._connections) == {"resume_parser", "hr_knowledge", "speech_align", "audit_schema"}
+        used = {
+            (r["actor"], t["server"]) for r in read_audit("t") if r["event"] == "agent_run"
+            for t in r["payload"]["result"]["tools"] if t["via"] == "mcp"
+        }
+        assert {
+            ("job_requirement", "mcp-hr-knowledge"), ("resume_screening", "mcp-resume-parser"),
+            ("resume_screening", "mcp-hr-knowledge"), ("interview_planner", "mcp-hr-knowledge"),
+            ("interview_recorder", "mcp-speech-align"), ("evaluation", "mcp-audit-schema"),
+        } <= used
     finally:
         s.close()
 
@@ -68,6 +79,29 @@ def test_agent_cards(a2a_server):
     for name in SPECIALISTS:
         card = httpx.get(f"{url}/agents/{name}/.well-known/agent-card.json").json()
         assert card["name"] == name and card["skills"]
+        contract = card["capabilities"]["extensions"][0]["params"]
+        task, output = CONTRACTS[name]
+        assert set(contract["input"]["required"]) == set(task.model_json_schema()["required"])
+        assert contract["output"]["title"] == output.__name__
+
+
+def test_a2a_rejects_task_that_breaks_contract(a2a_server):
+    client = A2AAgentClient(a2a_server())
+    try:
+        with pytest.raises(AgentError, match="輸入契約.*raw_request") as e:
+            client.run("job_requirement", "t", "jd:case", {"feedback": []})
+        assert e.value.retryable is False
+    finally:
+        client.close()
+
+
+def test_missing_competency_is_reworked_over_a2a(settings, a2a_server):
+    url = a2a_server(FaultyLLM(MockLLM(), "missing_competency"))
+    s = RecruitmentSystem(replace(settings, agent_backend="a2a", a2a_base_url=url))
+    drive(s)
+    s.close()
+    rows = [r for r in read_audit("t") if r["unit"] == "plan:C01" and r["event"] != "human_decision"]
+    assert [r["event"] for r in rows] == ["agent_run", "returned_for_rework", "agent_run", "accepted"]
 
 
 def test_a2a_full_flow_with_clarification(settings, a2a_server):

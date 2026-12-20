@@ -70,7 +70,7 @@ class ScreeningAnalysis(Strict):
 
 
 class ScreeningReport(ScreeningAnalysis):
-    fit_score: int = Field(ge=0, le=100, description="履歷已佐證的職缺條件比例，由固定公式計算")
+    fit_score: Optional[int] = Field(ge=0, le=100, description="履歷已佐證的職缺條件比例，由固定公式計算；條件不完整時為 null")
     security_flags: list[str]
 
 
@@ -146,11 +146,33 @@ class CompetencyScore(Strict):
         return self
 
 
-class EvaluationReport(Strict):
+class EvaluationAnalysis(Strict):
     candidate_id: str
     scores: list[CompetencyScore]
     summary_strengths: list[str]
     summary_gaps: list[str]
+
+
+class Concern(Strict):
+    """候選人自己說出口、值得追問的做法。只是提示，不是違規的認定。"""
+
+    turn_id: str = Field(description="候選人發言編號，例如 T4")
+    quote: str = Field(min_length=2, description="逐字引用候選人的原句")
+    reason: str = Field(min_length=2, description="可能涉及什麼問題；不可斷定違法")
+    follow_up: str = Field(min_length=5, description="一個中性、開放的追問")
+
+
+class ConcernReview(Strict):
+    concerns: list[Concern] = Field(description="沒有疑慮時為空清單")
+
+
+class HandledConcern(Concern):
+    status: Optional[Literal["confirmed", "cleared", "dismissed"]] = Field(default=None, description="人工處理結果")
+    note: str = Field(default="", description="人工處理的理由")
+
+
+class EvaluationReport(EvaluationAnalysis):
+    concerns: list[HandledConcern] = Field(default_factory=list, description="合規疑慮，與分數分開，不計入加權")
 
 
 # ── 6. Coordinator Agent ─────────────────────────────────────────────
@@ -161,10 +183,10 @@ class QualityVerdict(Strict):
 
 class RankedCandidate(Strict):
     candidate_id: str
-    suggested_order: int
+    suggested_order: Optional[int] = Field(description="有人工確認的合規疑慮時為 null，不列入順序")
     weighted_score: Optional[float] = Field(description="已評職能的加權平均（1-5）")
     evidence_coverage: float = Field(ge=0, le=1, description="有證據可評分的職能權重占比")
-    fit_score: int
+    fit_score: Optional[int]
     notes: list[str]
 
 

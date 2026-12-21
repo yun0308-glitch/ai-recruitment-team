@@ -10,7 +10,8 @@ from recruitment.a2a_layer.client import fetch_cards
 from recruitment.agents import SPECIALISTS
 from recruitment.config import Settings
 from recruitment.coordinator import JD, interviewees
-from recruitment.demo import SAMPLES, demo_of, sample_case
+from recruitment import drills, story
+from recruitment.demo import SAMPLES, SimulatedReviewer, demo_of, sample_case
 from recruitment.graph import RecruitmentSystem
 from recruitment.oversight import AGE_BANDS, GENDERS, MIN_GROUP, QUICK, selection_rates, summarize
 from recruitment.reviews import close_review, final_decisions, has_confirmed_concern, open_review
@@ -20,7 +21,8 @@ from recruitment.tools.store import (
 )
 from ui import components as ui
 from ui import documents as docs
-from ui.gates import GATES, NEXT, comp_names, form_key, save_upload, scores_hidden, show_evaluation, show_jd, stage_of
+from ui import story as sv
+from ui.gates import GATES, NEXT, comp_names, fill_examples, form_key, save_upload, scores_hidden, show_evaluation, show_jd, stage_of
 
 st.set_page_config(page_title="AI Recruitment Team", page_icon=":material/groups:", layout="wide")
 ui.use_style()
@@ -66,7 +68,10 @@ def page_home() -> None:
         st.write("從一段徵才需求和幾份履歷開始。AI 負責整理證據，每個關鍵決定都由你確認。")
         ui.show(ui.flow())
         st.write("")
-        demo_button()
+        with st.container(horizontal=True):
+            demo_button()
+            if st.button("跳到重點", icon=":material/bolt:", help="用理財專員的示範案件，由程式先走完前五步，停在合規疑慮的覆核"):
+                fast_demo("advisor")
         return
 
     waiting = [c for c in cases if c["gate"]]
@@ -117,7 +122,7 @@ def case_row(c: dict[str, Any], tags: str, action: str) -> None:
         with progress:
             ui.show(f'<div class="tags">{tags}</div>{ui.mini_steps(stage_of(c["gate"]))}<div class="mute">已完成 {stage_of(c["gate"])} / {len(ui.STAGES)} 個階段</div>')
         if button.button(action, key=f"open-{c['case_id']}", width="stretch"):
-            go("case", c["case_id"])
+            go("case" if c["gate"] else "summary", c["case_id"])  # 已結束的案件先看摘要
 
 
 # ── 建立案件 ──────────────────────────────────────────────────────────
@@ -125,6 +130,19 @@ def start_case(case_id: str, request: str, resumes: dict[str, Any]) -> None:
     with st.spinner("Job Requirement Agent 正在分析需求…"):
         system.start(case_id, request, resumes)
     go("case", case_id)
+
+
+def fast_demo(name: str) -> None:
+    """示範捷徑：前面的步驟由程式模擬的審核者走完，停在最值得看的地方，再交還給真人。"""
+    sample, reviewer = SAMPLES[name], SimulatedReviewer(sample=name)
+    case_id = f"{sample.prefix}{uuid.uuid4().hex[:8]}"
+    wait = "" if system.settings.llm_provider == "mock" else "使用真正的 AI 約需一分多鐘，請不要關閉頁面。"
+    with st.spinner(f"正在準備示範案件：由程式先走完前五步，停在「檢查 AI 的評分」。{wait}"):
+        gate = system.start(case_id, *sample_case(name))
+        # 例外（例如 AI 額度用完）不能由程式代答：模擬審核者會讓候選人退出，看起來卻像流程正常走完
+        while gate and gate["gate"] not in ("gate_evaluation", "escalation"):
+            gate = system.resume(case_id, reviewer.respond(gate))
+    go("case" if gate and gate["gate"] == "escalation" else "summary", case_id)
 
 
 def demo_button() -> None:
@@ -150,6 +168,8 @@ def page_demo() -> None:
     left.write("這是一個虛構的招募案，人物和公司都不是真的。先看看內容，準備好再開始。")
     if right.button("用這份資料開始", type="primary", icon=":material/play_arrow:", width="stretch"):
         start_case(f"{sample.prefix}{uuid.uuid4().hex[:8]}", request, resumes)
+    if right.button("跳到重點", icon=":material/bolt:", width="stretch", help="由程式先走完前五步（紀錄會標明是模擬），停在「檢查 AI 的評分」"):
+        fast_demo(name)
 
     st.subheader("1. HR 寫的徵才需求")
     a, b = st.columns([3, 2], gap="large")
@@ -220,7 +240,7 @@ def page_new() -> None:
 
 # ── 案件頁 ────────────────────────────────────────────────────────────
 def delete_control(case_id: str) -> None:
-    with st.popover("刪除", icon=":material/delete:", width="stretch", help="刪除這個案件"):
+    with st.popover("刪除", icon=":material/delete:", help="刪除這個案件"):
         st.warning("刪除後無法復原。")
         st.write(f"將刪除 {case_id} 的進度、履歷與逐字稿內容，以及上傳的檔案。去識別化的稽核日誌會保留。")
         sure = st.checkbox("我確定要刪除這個案件", key=f"del-{case_id}")
@@ -452,9 +472,11 @@ def page_case(case_id: str) -> None:
     state, gate = system.state(case_id), system.pending(case_id)
     rows = read_audit(case_id)
     with st.container(key="fit-case"):
-        left, right = st.columns([4, 1], vertical_alignment="bottom")
+        left, right = st.columns([3, 2], vertical_alignment="bottom")
     left.title(state.get("artifacts", {}).get(JD, {}).get("title") or "招募案")
-    with right:
+    with right, st.container(horizontal=True, horizontal_alignment="right"):
+        if st.button("案件摘要", icon=":material/summarize:", help="一頁看完：AI 做了什麼、擋下什麼、人決定了什麼"):
+            go("summary", case_id)
         delete_control(case_id)
     created = next((c["created_at"] for c in list_cases() if c["case_id"] == case_id), rows[0]["ts"])
     st.caption(f"{ui.when(created)} 建立，{len(state.get('resumes', {}))} 位候選人，{case_id}")
@@ -502,11 +524,19 @@ def show_task(case_id: str, gate: dict[str, Any], state: dict[str, Any], rows: l
     with right:
         panel = st.container(border=True, key="decide")
     panel.markdown("#### 你的決定")
+    who_key = f"who-{case_id}-{gate['gate']}"
+    st.session_state.setdefault(who_key, st.session_state.get("who", ""))
+    st.session_state["_fill"] = {}  # 這一步有哪些欄位可以快填，由下面的表單登記
     who = panel.text_input(
-        "你的代號（必填）", st.session_state.get("who", ""), key=f"who-{case_id}-{gate['gate']}", max_chars=40, placeholder="例如：HR-01",
+        "你的代號（必填）", key=who_key, max_chars=40, placeholder="例如：HR-01",
         help="會寫進稽核日誌，日後才查得到這個決定是誰做的。請用代號或員工編號，不要填身分證字號等個資。",
     ).strip()
     st.session_state.who = who
+    if demo_of(case_id):
+        panel.button(
+            "填入示範內容", icon=":material/edit_note:", on_click=fill_examples, args=({who_key: "HR-01"},), key=f"fill-{who_key}",
+            help="只有示範案件有這個按鈕：把代號和理由欄填上範例文字。要選哪個決定，仍由你自己判斷。",
+        )
     for e in gate["errors"]:
         panel.error(e)
 
@@ -519,9 +549,12 @@ def show_task(case_id: str, gate: dict[str, Any], state: dict[str, Any], rows: l
             following = system.resume(case_id, response)
         if not (following and following["errors"]):
             st.session_state.done_note = f"已送出「{g.title}」。{new_work(case_id, rows)}"
+        if following is None:  # 流程走完，先看整個案件的摘要
+            go("summary", case_id)
         st.rerun()
 
     g.form(gate["view"], form_key(case_id, gate["gate"], state), state, submit, left, panel)
+    st.session_state["_fill_now"] = False
 
 
 def new_work(case_id: str, before: list[dict[str, Any]]) -> str:
@@ -533,6 +566,70 @@ def new_work(case_id: str, before: list[dict[str, Any]]) -> str:
             kind = r["unit"].split(":")[0]
             done[kind] = done.get(kind, 0) + 1
     return "AI 剛完成：" + "、".join(f"{ui.UNIT[k]} {n} 份" for k, n in done.items()) + "。" if done else ""
+
+
+# ── 案件摘要 ──────────────────────────────────────────────────────────
+def page_summary(case_id: str) -> None:
+    state, gate, rows = system.state(case_id), system.pending(case_id), read_audit(case_id)
+    jd = state.get("artifacts", {}).get(JD)
+    with st.container(key="fit-summary"):
+        left, right = st.columns([3, 2], vertical_alignment="bottom")
+    left.title(f"{jd['title']}：案件摘要" if jd else "案件摘要")
+    with right, st.container(horizontal=True, horizontal_alignment="right"):
+        if gate and st.button(f"前往處理：{GATES[gate['gate']].title}", type="primary", icon=":material/arrow_forward:", key="sum-go"):
+            go("case", case_id)
+        if st.button("完整資料與報告" if gate is None else "完整流程", icon=":material/folder_open:", key="sum-all"):
+            go("case", case_id)
+    st.session_state.pop("done_note", None)
+    if gate is None and not state.get("aborted") and not interviewees(state):
+        st.warning("流程已結束，但沒有候選人完成評估。原因請看「完整資料與報告」裡的稽核日誌。")
+    elif gate is None and not state.get("aborted"):
+        st.success("流程已完成。下面是這個案件從頭到尾發生的事；報告下載在「完整資料與報告」。")
+    else:
+        st.caption(f"一頁看完這個案件：AI 做了什麼、擋下了什麼、人決定了什麼。全部取自案件資料與稽核日誌。{case_id}")
+    s = story.build(state, rows, verify_audit()["ok"])
+    ui.show(sv.relay(s["relay"]))
+    if not jd:
+        st.info("職缺還在整理中，核准後這裡才會有內容。")
+        return
+    ui.show(sv.request(s))
+    if s["screening"]:
+        ui.show(sv.resumes(s))
+    if s["interviews"]:
+        ui.show(sv.interviews(s))
+    if s["compare"]:
+        ui.show(sv.verdict(s, final_decisions(state)))
+        if gate and gate["gate"] == "gate_evaluation" and s["compare"]["flagged"]:
+            if st.button("前往覆核這些疑慮", type="primary", icon=":material/gavel:", key="sum-review"):
+                go("case", case_id)
+    ui.show(sv.defenses(s))
+    with st.container(horizontal=True, vertical_alignment="center"):
+        st.caption("想看這些檢查在 AI 出錯時真的擋得下來：")
+        if st.button("到控制測試現場演練", icon=":material/science:", key="sum-drill"):
+            go("drills")
+
+
+# ── 控制測試 ──────────────────────────────────────────────────────────
+def page_drills() -> None:
+    st.title("控制測試")
+    st.write("故意讓 AI 出錯，現場確認每一道檢查真的擋得下來。")
+    st.caption(
+        "演練固定使用離線規則加上錯誤注入：要測的是檢查機制，不是模型的能力，所以不花錢，也不受接了哪一家 AI 影響。"
+        "每次演練都完整跑一遍示範案件，紀錄寫入稽核日誌，但不列入案件清單與監督統計。"
+    )
+    if st.button("開始演練", type="primary", icon=":material/play_arrow:"):
+        with st.spinner("正在製造 7 種狀況，並完整跑 5 次招募流程…"):
+            st.session_state.drills = drills.run_all(system.settings)
+    if run := st.session_state.get("drills"):
+        total = len(run["results"])
+        chain = verify_audit()
+        ui.show(
+            f'<div class="figs"><div class="{"" if run["passed"] == total else "man"}"><b>{run["passed"]} / {total}</b>擋下的狀況</div>'
+            f'<div><b>{run["seconds"]:g} 秒</b>演練耗時</div><div><b>{chain["count"]}</b>稽核紀錄筆數</div>'
+            f'<div><b>{"完整" if chain["ok"] else "異常"}</b>稽核雜湊鏈</div></div>'
+        )
+        ui.show(sv.drills(run))
+        st.caption("右欄的文字直接取自稽核日誌，不是預先寫好的說明。同一套演練也在自動化測試裡，每次改程式都會重跑。")
 
 
 # ── 監督紀錄 ──────────────────────────────────────────────────────────
@@ -559,7 +656,7 @@ def page_oversight() -> None:
         f'<div><b>{sum(b["count"] for b in s["blocked"])}</b>系統擋下的問題</div><div><b>{"正常" if check["ok"] else "異常"}</b>稽核日誌</div></div>'
     )
     if s["simulated_cases"]:
-        st.caption(f"另有 {s['simulated_cases']} 個自動示範案件，其中的「人」是程式模擬的，不列入人工決定與修正率。")
+        st.caption(f"另有 {s['simulated_cases']} 個示範案件含有程式模擬的決定，那些決定不列入人工決定與修正率。")
     if not check["ok"]:
         st.error(f"第 {check['broken_at']} 筆紀錄遭到更動")
 
@@ -626,7 +723,7 @@ def page_oversight() -> None:
 
 # ── 導覽 ──────────────────────────────────────────────────────────────
 page, case_id = st.query_params.get("page", "home"), st.query_params.get("case")
-if page == "case" and not (case_id and system.state(case_id)):
+if page in ("case", "summary") and not (case_id and system.state(case_id)):
     st.warning("找不到這個案件，可能已被刪除。")
     page, case_id = "home", None
 
@@ -639,11 +736,13 @@ with st.sidebar:
         go("new")
     if st.button("監督紀錄", icon=":material/fact_check:", width="stretch", type="secondary" if page == "oversight" else "tertiary"):
         go("oversight")
+    if st.button("控制測試", icon=":material/science:", width="stretch", type="secondary" if page == "drills" else "tertiary"):
+        go("drills")
     recent = list_cases()[:8]
     if recent:
         st.markdown("**最近的案件**")
     for c in recent:
-        current = page == "case" and c["case_id"] == case_id
+        current = page in ("case", "summary") and c["case_id"] == case_id
         step = system.pending(c["case_id"])
         if st.button(
             f"{case_name(c, system.state(c['case_id']))}　{ui.when(c['created_at'])}　{c['case_id'][-4:]}", key=f"nav-{c['case_id']}",
@@ -672,6 +771,10 @@ elif page == "demo":
     page_demo()
 elif page == "oversight":
     page_oversight()
+elif page == "drills":
+    page_drills()
+elif page == "summary":
+    page_summary(case_id)
 elif page == "case":
     page_case(case_id)
 else:

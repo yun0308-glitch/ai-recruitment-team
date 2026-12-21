@@ -105,8 +105,27 @@ details.ctx summary:hover{text-decoration:underline}details.ctx summary:focus-vi
 .flow b{font-size:15px;font-weight:600}.flow span{font-size:13px;color:var(--ai);line-height:1.4;overflow-wrap:anywhere;margin-bottom:10px}
 .flow em{font-style:normal;font-size:13px;background:var(--man-bg);color:var(--man);margin:auto -12px 0;padding:7px 12px}
 .flow span{overflow-wrap:normal;word-break:keep-all}
+.card{border:1px solid var(--line);border-radius:10px;padding:18px 20px 20px;margin:0 0 4px;background:#fff}
+.card>header{display:flex;gap:10px;align-items:center}
+.card .n{width:26px;height:26px;border-radius:50%;background:var(--ink);color:#fff;font-size:14px;font-weight:600;display:grid;place-items:center;flex:none}
+.card h3{font-size:20px;line-height:1.35;font-weight:600;margin:0;padding:0}
+.card .lead{font-size:16px;margin:8px 0 14px}
+.card .k{font-size:13px;color:var(--mute);margin:10px 0 3px}.card .k:first-child{margin-top:0}
+blockquote.said{line-height:1.9}del.x{background:var(--bad-bg);color:var(--bad);text-decoration-thickness:1.5px}
+.relay{display:flex;flex-wrap:wrap;gap:4px 22px;font-size:15px;color:var(--mute);padding:10px 0 12px;border-block:1px solid var(--line)}
+.relay b{color:var(--ink);font-variant-numeric:tabular-nums}
+.vs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.vs>div{border-radius:8px;padding:12px 16px 14px;background:var(--soft)}.vs>div.ours{background:var(--ai-bg)}
+.vs ol{margin:4px 0 0;padding-left:1.4em}.vs li{font-size:17px;margin:0 0 4px}.vs li b{font-weight:600}
+.seen{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;line-height:1.75;background:var(--soft);border-radius:6px;padding:10px 14px;white-space:pre-wrap}
+.seen mark{background:var(--ai-bg);color:var(--ai);border-radius:3px;padding:1px 4px}
+.lines{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
+.lines>div{border-top:4px solid var(--ai);padding-top:10px}.lines>div:last-child{border-color:var(--man)}
+.lines dl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px 12px;margin:10px 0 8px;padding:0;font-size:15px}
+.lines dt{margin:0;padding:0}.lines dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}.lines dd.zero{color:var(--mute);font-weight:400}
 @media(max-width:1320px){.steps,.flow{grid-template-columns:repeat(4,minmax(0,1fr))}}
-@media(max-width:640px){.steps,.flow,.figs{grid-template-columns:repeat(2,minmax(0,1fr))}.two,.how{grid-template-columns:minmax(0,1fr)}.how{gap:8px}.how .side{display:none}
+@media(max-width:900px){.lines{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:640px){.steps,.flow,.figs{grid-template-columns:repeat(2,minmax(0,1fr))}.two,.how,.vs{grid-template-columns:minmax(0,1fr)}.how{gap:8px}.how .side{display:none}
  .figs div:nth-child(odd){border-left:0;padding-left:0}.msg{max-width:92%}}
 """
 # 只影響 Streamlit 外框；不寫進匯出的報告

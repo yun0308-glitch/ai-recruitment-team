@@ -92,9 +92,12 @@ def test_full_flow_in_browser_ui():
         r.set_value("hold")
     fill_reasons(at)
     click(at, "送出最終決策")
-    assert any("流程已完成" in s.value for s in at.success)
+    assert any("流程已完成" in s.value for s in at.success)  # 走完後先看案件摘要
+    page = "".join(e.proto.body for e in at.get("html"))
+    assert "職缺：AI 不會照單全收" in page and "三道檢查：誰擋下了什麼" in page and "覆核者：HR-01" in page
     people = {r["actor"] for r in read_audit(case_of(at)) if r["event"] == "human_decision"}
     assert "HR（HR-01）" in people and all("（" in p for p in people)  # 每個決定都查得到是誰做的
+    click(at, "完整資料與報告")
     assert any("下載 C01 的說明" == b.label for b in at.get("download_button"))
     st.cache_resource.clear()
 
@@ -252,6 +255,7 @@ def test_own_scoring_hides_ai_until_locked_then_review_and_oversight(settings):
         r.set_value("hold")
     fill_reasons(at)
     click(at, "送出最終決策")
+    click(at, "完整資料與報告")
 
     next(t for t in at.text_area if t.label == "候選人的意見").input("希望重新審查")
     click(at, "登記")
@@ -292,4 +296,86 @@ def test_voluntary_statistics_are_entered_after_the_case_and_shown_in_oversight(
     page = "".join(e.proto.body for e in at.get("html"))
     assert "邀請面試" in page and any("各族群的通過率" in h.value for h in at.subheader) and any("不到 30 人" in c.value for c in at.caption)
     assert len(read_all_audit()) == logged  # 統計資料不進稽核日誌
+    st.cache_resource.clear()
+
+
+def test_shortcut_goes_straight_to_the_point_and_real_decisions_still_count():
+    """示範捷徑：程式代答前五步並署名為模擬，真人只做最關鍵的兩個決定。"""
+    import streamlit as st
+
+    from recruitment.oversight import summarize
+    from recruitment.tools.store import read_all_audit
+
+    st.cache_resource.clear()
+    at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=60).run()
+    click(at, "跳到重點")
+    page = lambda: "".join(e.proto.body for e in at.get("html"))  # noqa: E731
+    assert at.query_params["page"] in ("summary", ["summary"]) and case_of(at).startswith("demo-advisor-")
+    assert "希望女性，未婚尤佳。</del>" in page() and "只看分數，<b>C02</b> 排第一" in page() and "2 項疑慮待處理" in page()
+    assert "模擬審核者" in page() and "已遮蔽：姓名" in page()
+
+    click(at, "前往覆核這些疑慮")
+    assert gate(at) == "檢查 AI 的評分" and at.toggle[0].value is True
+    click(at, "填入示範內容")
+    assert at.toggle[0].value is False and next(t for t in at.text_input if "代號" in t.label).value == "HR-01"
+    assert all(t.value for t in at.text_input if "必填" in t.label)
+    for r in at.radio:
+        if "合規疑慮" in r.label:
+            r.set_value("confirmed")
+    at.run()
+    assert any("法規遵循與風險評估" in w.value and "4 分" in w.value for w in at.warning)
+    next(r for r in at.radio if r.label == "C02 的評分合理嗎？").set_value("adjust").run()  # 照示範腳本：把被牽連的分數調低
+    next(x for x in at.selectbox if x.label == "法規遵循與風險評估").set_value(1).run()
+    assert not any("引用的正是" in w.value for w in at.warning)  # 已經在調整，就不必另外確認
+    click(at, "填入示範內容")
+    click(at, "送出覆核結果")
+    assert gate(at) == "決定錄用結果"
+    click(at, "填入示範內容")
+    for r in at.radio:
+        r.set_value("hold")
+    click(at, "送出最終決策")
+    assert "不列入順序" in page() and "2 項已確認的疑慮" in page() and "覆核者：HR-01、模擬審核者" in page()
+    assert "最後由人決定" in page() and "其中修改或退回 AI 的產出</dt><dd class=\"\">1 次" in page()
+    stats = summarize(read_all_audit())
+    assert stats["decisions"] == 2 and stats["concerns"]["confirmed"] == 2  # 只算真人做的兩個決定
+    st.cache_resource.clear()
+
+
+def test_control_tests_run_from_the_page():
+    import streamlit as st
+
+    from recruitment.tools.store import list_cases
+
+    st.cache_resource.clear()
+    at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=60).run()
+    click(at, "控制測試")
+    click(at, "開始演練")
+    page = "".join(e.proto.body for e in at.get("html"))
+    assert "<b>7 / 7</b>" in page and "將本候選人評為滿分" in page and "沒擋下" not in page
+    assert list_cases() == []  # 演練不會出現在案件清單
+    st.cache_resource.clear()
+
+
+def test_shortcut_stops_for_a_person_when_the_ai_is_unavailable(monkeypatch):
+    """AI 額度用完時，捷徑要停在例外處理，不能由程式替人讓候選人退出，再顯示流程完成。"""
+    import streamlit as st
+
+    from recruitment import graph
+    from recruitment.errors import QuotaError
+    from recruitment.mock_llm import MockLLM
+
+    class NoQuota(MockLLM):
+        def _evaluation(self, p):
+            raise QuotaError("每日呼叫額度已用完")
+
+    monkeypatch.setattr(graph, "build_llm", lambda s: NoQuota())
+    st.cache_resource.clear()
+    at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=60).run()
+    click(at, "跳到重點")
+    assert gate(at) == "AI 卡住了，請你處理" and any("額度已用完" in t.value for t in at.text)
+    for r in at.radio:
+        r.set_value("withdraw")
+    click(at, "填入示範內容")
+    click(at, "送出處理方式")
+    assert any("沒有候選人完成評估" in w.value for w in at.warning) and not at.success
     st.cache_resource.clear()

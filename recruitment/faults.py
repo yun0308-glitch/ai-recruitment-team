@@ -9,7 +9,10 @@ from .errors import AgentError
 
 
 class FaultyLLM:
-    """前三種在該任務第一次呼叫時出錯（fake_evidence 持續出錯），always_fail 讓 C02 的面試規劃一直失敗。"""
+    """前三種在該任務第一次呼叫時出錯（fake_evidence 持續出錯），always_fail 讓 C02 的面試規劃一直失敗，
+
+    false_accusation 讓 AI 對 C01 提出一句他沒說過的指控。
+    """
 
     def __init__(self, inner: Any, fault: str):
         self.inner, self.fault, self.calls = inner, fault, Counter()
@@ -31,4 +34,8 @@ class FaultyLLM:
             out["skill_matches"] = "格式錯誤"
         elif self.fault == "always_fail" and task == "interview_planner" and key[1] == "C02":
             raise AgentError("模擬外部 API 中斷")
+        elif self.fault == "false_accusation" and task == "concern_review" and key[1] == "C01":
+            out["concerns"] = [
+                {"turn_id": "T4", "quote": "我曾經挪用客戶的款項", "reason": "可能涉及侵占", "follow_up": "請說明當時的情況？"}
+            ]
         return out

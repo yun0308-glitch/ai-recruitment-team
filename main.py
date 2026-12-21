@@ -184,7 +184,7 @@ def main() -> None:
     d.add_argument("--case", choices=["engineer", "advisor"], default="engineer", help="後端工程師或理財專員")
     d.add_argument("--tools", choices=["local", "mcp"], default=Settings().tool_backend)
     d.add_argument("--agents", choices=["local", "a2a"], default=Settings().agent_backend)
-    d.add_argument("--fault", choices=["missing_competency", "fake_evidence", "bad_format", "always_fail"],
+    d.add_argument("--fault", choices=["missing_competency", "fake_evidence", "bad_format", "always_fail", "false_accusation"],
                    help="注入錯誤，展示打回重做與轉交 HR")
     d.set_defaults(fn=cmd_demo)
     w = sub.add_parser("web", help="啟動網頁，並啟用 MCP 與 A2A")

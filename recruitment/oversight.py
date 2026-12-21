@@ -5,7 +5,7 @@ import statistics
 from datetime import datetime
 from typing import Any, Iterable
 
-from .demo import NOTE
+from .demo import NOTE, SIMULATED
 
 OUTCOME = {"approve": "used", "edit": "changed", "adjust": "changed", "reject": "redo"}
 KINDS = {"gate_jd": "職缺內容", "gate_plan": "面試題目", "gate_evaluation": "面試評分"}
@@ -20,9 +20,11 @@ BLOCKED = {
 
 
 def summarize(rows: Iterable[dict[str, Any]]) -> dict[str, Any]:
-    rows = list(rows)
-    # 自動示範的「人」是程式模擬的，不能算進人工修正率
-    simulated = {r["case_id"] for r in rows if r["event"] == "human_decision" and NOTE in str(r["payload"])}
+    rows = [r for r in rows if not str(r["case_id"]).startswith("drill-")]  # 控制測試是演練，不是真的案件
+    # 自動示範的「人」是程式模擬的，不能算進人工修正率。以每一次決定為準：
+    # 示範捷徑會先由程式走完前面的步驟，後面真人做的決定仍然要算
+    fake = lambda r: SIMULATED in str(r.get("actor", "")) or NOTE in str(r["payload"])  # noqa: E731
+    simulated = {r["case_id"] for r in rows if r["event"] == "human_decision" and fake(r)}
     kinds = {g: {"label": n, "used": 0, "changed": 0, "redo": 0} for g, n in KINDS.items()}
     concerns = {"confirmed": 0, "cleared": 0, "dismissed": 0}
     gaps: list[int] = []
@@ -48,7 +50,7 @@ def summarize(rows: Iterable[dict[str, Any]]) -> dict[str, Any]:
             reviews["closed"] += 1
             reviews["changed"] += p["decision"] != "unchanged"
         # 補充需求和提供逐字稿是輸入資料，不是對 AI 產出的決定
-        if r["event"] != "human_decision" or r["case_id"] in simulated or r["unit"] in ("clarify_jd", "interview"):
+        if r["event"] != "human_decision" or fake(r) or r["unit"] in ("clarify_jd", "interview"):
             continue
         decisions += 1
         if when and before:  # 從上一件事完成到人送出決定；包含離開座位的時間，所以只看偏短的

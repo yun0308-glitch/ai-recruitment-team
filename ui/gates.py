@@ -44,7 +44,17 @@ def radar(jd: dict, ev: dict, key: str) -> None:
 
 
 def reason_input(label: str, key: str, example: str = "") -> str:
+    # 示範案件按下「填入示範內容」後，這一輪畫面上還空著的理由欄都填上範例
+    if st.session_state.get("_fill_now") and not str(st.session_state.get(key) or "").strip():
+        st.session_state[key] = example or "已對照內容"
     return st.text_input(f"{label}（必填）", key=key, placeholder=f"例如：{example}" if example else "簡述判斷依據")
+
+
+def fill_examples(extra: dict[str, Any]) -> None:
+    """按鈕的回呼。只給示範案件用，讓示範時間花在判斷，不花在打字；要選哪個決定仍由人來。"""
+    for key, value in {**st.session_state.get("_fill", {}), **extra}.items():
+        st.session_state[key] = value
+    st.session_state["_fill_now"] = True
 
 
 def finish(k: str, label: str, todo: list[str], send: Callable[[], None], ready: str = "都填好了，可以送出。") -> None:
@@ -323,13 +333,18 @@ def form_gate_evaluation(v: dict, k: str, state: dict, submit: Submit, left: Any
     names = {c["id"]: c["name"] for c in jd["competencies"]}
     own = st.session_state.get(f"{k}-own")  # 面試官鎖定的分數；鎖定後才看得到 AI 的分數
     with right:
+        st.session_state.setdefault(f"{k}-blind", True)
+        if own is None:
+            st.session_state.setdefault("_fill", {})[f"{k}-blind"] = False  # 示範時間有限，快填會略過獨立評分
         blind = st.toggle(
-            "先自己評分，再看 AI 的分數", key=f"{k}-blind", disabled=own is not None, value=True,
+            "先自己評分，再看 AI 的分數", key=f"{k}-blind", disabled=own is not None,
             help="先看到 AI 的分數，容易不自覺跟著給分，所以預設先由你評分。系統會記錄兩者的差距，不會用來更改分數。",
         )
     hidden = blind and own is None
     with left:
-        for tab, (cid, ev) in zip(st.tabs([f"{c} 的評估" for c in v["evaluations"]]), v["evaluations"].items()):
+        # 有合規疑慮的人排在最前面打開：疑慮要先看，不能等看完分數才發現
+        first = next((f"{c} 的評估" for c, ev in v["evaluations"].items() if ev.get("concerns")), None)
+        for tab, (cid, ev) in zip(st.tabs([f"{c} 的評估" for c in v["evaluations"]], default=first), v["evaluations"].items()):
             with tab:
                 if hidden:
                     ui.show('<div class="alert note">AI 的分數和評語已隱藏。請依候選人的原句，在右邊填寫你的評分。</div>' + ui.evaluation(ev, jd, v["records"][cid], blind=True))
@@ -371,7 +386,7 @@ def form_gate_evaluation(v: dict, k: str, state: dict, submit: Submit, left: Any
                         format_func=lambda x: "不評分" if x is None else f"{x} 分", key=f"{k}-{cid}-{s['competency_id']}",
                     )
                     if score != s["score"]:
-                        why = reason_input("調整理由", f"{k}-{cid}-{s['competency_id']}-r", "這題沒有問到，不應扣分")
+                        why = reason_input("調整理由", f"{k}-{cid}-{s['competency_id']}-r", "對照原句後，認為不符合這個分數的標準")
                         changes.append({"competency_id": s["competency_id"], "score": score, "reason": why})
                         todo += [f"{cid}「{names[s['competency_id']]}」的調整理由"] * (not why.strip())
                 todo += [f"{cid} 至少調整一項分數"] * (not changes)

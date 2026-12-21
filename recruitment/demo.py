@@ -14,6 +14,7 @@ from .agents.evaluation import linked_scores
 from .config import ROOT
 
 NOTE = "（模擬審核）"
+SIMULATED = "模擬審核者"
 COMMON_TIPS = {
     "gate_plan": "切換左邊的分頁，比較每位候選人的題目有什麼不同。",
     "interview": "示範的逐字稿已經自動帶入，勾選每位候選人的同意後就能送出。",
@@ -91,7 +92,8 @@ class SimulatedReviewer:
         self.interviewees = interviewees or {"C01", "C02"}  # C03 的逐字稿留給真人操作時選用
 
     def respond(self, gate: dict[str, Any]) -> dict[str, Any]:
-        return getattr(self, gate["gate"])(gate["view"])
+        """每個決定都署名，稽核日誌才分得出哪些是程式代答、哪些是真人做的。"""
+        return {**getattr(self, gate["gate"])(gate["view"]), "_reviewer": SIMULATED}
 
     def clarify_jd(self, v):
         return {"answers": ["需要 4 年以上相關經驗" if re.search(r"年資|幾年|多少年|年以上", q) else "依原始需求即可" for q in v["questions"]]}

@@ -1,6 +1,7 @@
 """AI Recruitment Team 網頁介面：python main.py web（或 streamlit run app.py）"""
 from __future__ import annotations
 
+import os
 import time
 import uuid
 from dataclasses import replace
@@ -10,7 +11,7 @@ import streamlit as st
 
 from recruitment.a2a_layer.client import fetch_cards
 from recruitment.agents import SPECIALISTS
-from recruitment.config import ROOT, Settings
+from recruitment.config import Settings
 from recruitment.coordinator import JD, interviewees
 from recruitment import drills, story
 from recruitment.demo import SAMPLES, SimulatedReviewer, demo_of, sample_case
@@ -42,17 +43,17 @@ def get_demo_system() -> RecruitmentSystem:
     return RecruitmentSystem(replace(Settings(), llm_provider="mock", llm_model="", tool_backend="local", agent_backend="local"))
 
 
-DEMO_FLAG = get_system().settings.var_dir / "demo_mode"  # 存成檔案：重新整理、換電腦或重開程式都維持示範模式
-REAL_AI = get_system().settings.llm_provider != "mock"
-DEMO = REAL_AI and DEMO_FLAG.exists()
+DEMO_FLAG = Settings().var_dir / "demo_mode"  # 存成檔案：重新整理、換電腦或重開程式都維持示範模式
+DEMO_ONLY = os.getenv("DEMO_ONLY") == "1"  # 雲端示範站：固定示範模式、不連 AI，也不顯示開關
+REAL_AI = not DEMO_ONLY and get_system().settings.llm_provider != "mock"
+DEMO = DEMO_ONLY or (REAL_AI and DEMO_FLAG.exists())
 system = get_demo_system() if DEMO else get_system()
 
 
 @st.cache_resource
 def seed_demo_cases() -> None:
-    """雲端示範站（Streamlit Community Cloud）每次重開資料都會清空：
-    有 .streamlit/seed-demo 這個標記檔、而且還沒有任何案件時，自動準備兩個停在「檢查 AI 的評分」的示範案件。本機沒有標記檔，不會動作。"""
-    if not (ROOT / ".streamlit" / "seed-demo").exists() or list_cases():
+    """雲端示範站（DEMO_ONLY=1）每次重開資料都會清空：還沒有任何案件時，自動準備兩個停在「檢查 AI 的評分」的示範案件。本機不會動作。"""
+    if not DEMO_ONLY or list_cases():
         return
     for name in ("engineer", "advisor"):
         sample, reviewer = SAMPLES[name], SimulatedReviewer(sample=name)
@@ -950,7 +951,7 @@ with st.sidebar:
                 if (on := st.toggle("示範模式", value=DEMO)) != DEMO:
                     DEMO_FLAG.touch() if on else DEMO_FLAG.unlink(missing_ok=True)
                     st.rerun()
-        elif s.llm_provider == "mock":
+        elif s.llm_provider == "mock" and not DEMO_ONLY:
             st.caption("目前是離線模擬，不是真正的 AI")
         with st.expander("系統狀態"):
             st.caption(f"模型　{s.model_label}")

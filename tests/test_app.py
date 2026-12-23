@@ -115,13 +115,14 @@ def test_delete_case_needs_confirmation():
     start_demo(at)
     gone = case_of(at)
 
+    click(at, "刪除")  # 跳出確認視窗
     assert next(b for b in at.button if b.label == "永久刪除").disabled  # 未勾選前不能按
     next(c for c in at.checkbox if "確定要刪除" in c.label).check()
     at.run()
     click(at, "永久刪除")
 
     assert [c["case_id"] for c in list_cases()] == [keep]  # 只刪除指定的案件
-    assert any(gone in s.value for s in at.success)
+    assert not at.success  # 刪除後不再跳出提示橫幅
     assert read_audit(gone)[-1]["event"] == "case_deleted"
     assert verify_audit()["ok"]
     st.cache_resource.clear()
@@ -194,7 +195,7 @@ def test_concerns_are_shown_and_must_be_handled(settings):
     assert any("證據含待處理的合規疑慮" in e.proto.body for e in at.get("html"))
     fill_reasons(at)
     click(at, "送出覆核結果")
-    assert any("合規疑慮 1的處理結果" in e.value for e in at.error)
+    assert any("「C02 合規疑慮 1」選一個處理結果" in e.value for e in at.error)
     for r in at.radio:
         if "合規疑慮" in r.label:
             r.set_value("confirmed")

@@ -7,3 +7,6 @@ __pycache__/
 # 組員填好的評分表含姓名，不上傳；只保留空白表
 評分表/*
 !評分表/評分表_空白.xlsx
+
+# Hugging Face Space 打包輸出
+dist/

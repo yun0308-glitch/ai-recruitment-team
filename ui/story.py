@@ -9,17 +9,29 @@ from .components import esc, tag
 
 
 def _card(n: int, title: str, lead: str, body: str) -> str:
-    return f'<section class="card"><header><span class="n">{n}</span><h3>{esc(title)}</h3></header><p class="lead">{lead}</p>{body}</section>'
+    return (
+        f'<section class="card" id="sum-{n}"><header><span class="n">{n}</span><h3>{esc(title)}</h3></header>'
+        f'<p class="lead">{lead}</p><div class="card-body">{body}</div></section>'
+    )
+
+
+TOC = ((1, "職缺"), (2, "履歷"), (3, "面試"), (4, "評估"), (5, "三道檢查"))
+
+
+def toc(shown: list[int]) -> str:
+    """摘要的目錄：點了跳到那張卡。"""
+    return '<nav class="toc">' + "".join(f'<a href="#sum-{n}"><i>{n}</i>{t}</a>' for n, t in TOC if n in shown) + "</nav>"
 
 
 def relay(r: dict[str, Any]) -> str:
     runs = sum(a["runs"] for a in r["agents"].values())
     secs = f"{r['seconds']:.1f}" if r["seconds"] < 10 else f"{r['seconds']:.0f}"
-    return (
-        f'<div class="relay"><span><b>{sum(a["runs"] > 0 for a in r["agents"].values())}</b> 個 Agent 執行 <b>{runs}</b> 次</span>'
-        f'<span>Coordinator 檢查 <b>{r["checked"]}</b> 份，退回 <b>{r["returned"]}</b> 次</span>'
-        f'<span>人做了 <b>{r["decisions"]}</b> 個決定</span><span>AI 共花 <b>{secs}</b> 秒</span></div>'
+    agents = sum(a["runs"] > 0 for a in r["agents"].values())
+    stats = (
+        (f"{runs}", "次", f"{agents} 個 Agent 執行"), (f"{r['checked']}", "份", f"Coordinator 檢查，退回 {r['returned']} 次"),
+        (f"{r['decisions']}", "個", "人做的決定"), (secs, "秒", "AI 共花的時間"),
     )
+    return '<div class="kpis">' + "".join(f"<div><b>{v}<small>{u}</small></b><span>{esc(t)}</span></div>" for v, u, t in stats) + "</div>"
 
 
 def request(s: dict[str, Any]) -> str:
@@ -64,7 +76,7 @@ def resumes(s: dict[str, Any]) -> str:
     body = (
         ui.table(["候選人", "遮蔽的個資", "安全標記", "履歷適配度", "履歷沒寫到"], rows)
         + '<p class="mute" style="margin:6px 0 14px">沒寫到的技能只標成「未提及」，不會當成不具備。AI 不能自動淘汰任何人。</p>'
-        + f'<h4>AI 實際看到的 {esc(first["candidate_id"])} 履歷（開頭）</h4>{_seen(first["seen"])}'
+        + f'<details class="more"><summary>展開看 AI 實際看到的 {esc(first["candidate_id"])} 履歷（開頭）</summary>{_seen(first["seen"])}</details>'
     )
     return _card(2, "履歷：AI 不知道候選人是誰", lead, body)
 
@@ -129,7 +141,7 @@ def verdict(s: dict[str, Any], decisions: dict[str, Any] | None = None) -> str:
             if x["status"] in (None, "confirmed"):
                 body += (
                     f'<div class="alert concern" style="margin-top:12px"><b>{esc(r["candidate_id"])} 說</b>　{tag(*label[x["status"]])}'
-                    + ui.quote(x["quote"], f"面試 {x['turn_id']}") + ui.context(x["turn_id"], x["quote"], r["record"])
+                    + ui.quote(x["quote"], f"面試{ui.turn_label(x['turn_id'])}") + ui.context(x["turn_id"], x["quote"], r["record"])
                     + f'<div class="note"><b>為什麼要留意</b>　{esc(x["reason"])}</div></div>'
                 )
     quotes, scored = sum(r["quotes"] for r in rows), sum(r["scored"] for r in rows)

@@ -1,6 +1,7 @@
 """各人工關卡的表單：左邊看資料，右邊做決定。"""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any, Callable, NamedTuple
 
@@ -10,7 +11,7 @@ import streamlit as st
 
 from recruitment.agents.evaluation import linked_scores
 from recruitment.config import Settings
-from recruitment.coordinator import JD
+from recruitment.coordinator import JD, interviewees
 from recruitment.demo import demo_of
 from recruitment.tools.checks import build_radar
 from recruitment.tools.skills import UNREAD
@@ -31,14 +32,16 @@ def radar(jd: dict, ev: dict, key: str) -> None:
     fig = go.Figure(
         go.Scatterpolar(
             r=data["values"] + data["values"][:1], theta=labels + labels[:1], mode="lines+markers",
-            line={"color": "#1f4fd1", "width": 2}, marker={"size": 8},
+            line={"color": "#2563eb", "width": 2}, marker={"size": 8},
             fill="none" if None in data["values"] else "toself",  # 有缺項時填色會畫出誤導的形狀
-            fillcolor="rgba(31,79,209,0.14)", hovertemplate="%{theta}：%{r} 分<extra></extra>",
+            fillcolor="rgba(37,99,235,0.14)", hovertemplate="%{theta}：%{r} 分<extra></extra>",
         )
     )
     fig.update_layout(
         font={"family": "PingFang TC, Microsoft JhengHei, Noto Sans TC, sans-serif", "size": 13}, height=320, margin={"l": 70, "r": 70, "t": 30, "b": 30}, showlegend=False,
-        polar={"radialaxis": {"range": [0, 5], "tickvals": [1, 2, 3, 4, 5], "gridwidth": 1}},
+        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+        polar={"bgcolor": "rgba(0,0,0,0)", "radialaxis": {"range": [0, 5], "tickvals": [1, 2, 3, 4, 5], "gridwidth": 1, "gridcolor": "#e4e4e7", "linecolor": "#e4e4e7", "tickfont": {"color": "#a1a1aa", "size": 11}},
+               "angularaxis": {"gridcolor": "#e4e4e7", "linecolor": "#d4d4d8"}},
     )
     st.plotly_chart(fig, key=key, width="stretch")
 
@@ -57,13 +60,35 @@ def fill_examples(extra: dict[str, Any]) -> None:
     st.session_state["_fill_now"] = True
 
 
+def prefill(key: str, value: Any) -> None:
+    """示範快填：按了「填入示範內容」時，替還沒填的選項選好示範答案，讓示範不用再手動點選。"""
+    if value is not None and st.session_state.get("_fill_now") and not st.session_state.get(key):
+        st.session_state[key] = value
+
+
+def demo_answer(q: str) -> str:
+    return "需要 4 年以上相關經驗" if re.search(r"年資|幾年|多少年|年以上", q) else "依原始需求即可"
+
+
+def must(k: str, key: str):
+    """必填的選擇題：按過送出卻還沒選時，用紅框標出來，捲動時一眼找得到。"""
+    missing = st.session_state.get(f"{k}-tried") and st.session_state.get(key) is None
+    return st.container(key=f"must-{key}") if missing else st.container()
+
+
 def finish(k: str, label: str, todo: list[str], send: Callable[[], None], ready: str = "都填好了，可以送出。") -> None:
-    """送出按鈕。還沒填完時直接在按鈕旁說明缺什麼，不用回頭找。"""
+    """送出按鈕。還沒填完時直接在按鈕旁說明缺什麼，並把漏選的地方標紅框。"""
+    tried = f"{k}-tried"
     if st.button(label, type="primary", key=f"{k}-go", width="stretch"):
         if todo:
-            st.error("還不能送出，請先完成：\n" + "\n".join(f"- {t}" for t in todo))
+            if not st.session_state.get(tried):
+                st.session_state[tried] = True
+                st.rerun()  # 重畫一次，讓上方漏選的地方出現紅框
         else:
+            st.session_state.pop(tried, None)
             send()
+    if todo and st.session_state.get(tried):
+        st.error("還不能送出，請先完成（紅框標出的地方）：\n" + "\n".join(f"- {t}" for t in todo))
     elif todo:
         more = f"，以及其他 {len(todo) - 4} 項" if len(todo) > 4 else ""
         st.caption(f"還有 {len(todo)} 項未填：{'、'.join(todo[:4])}{more}")
@@ -84,19 +109,24 @@ def show_jd(jd: dict[str, Any]) -> None:
 
 
 def show_evaluation(ev: dict[str, Any], jd: dict[str, Any], key: str, rec: dict[str, Any] | None = None) -> None:
-    ui.show(ui.evaluation(ev, jd, rec))
+    # 先看雷達圖一覽各職能，再往下看每項的原句與理由
+    ui.show('<h4 class="ov-group" style="margin-top:0">能力一覽</h4>')
     radar(jd, ev, key)
+    ui.show(ui.evaluation(ev, jd, rec))
 
 
 # 每個表單都把參考資料放進 left、需要填寫的放進 right
 def form_clarify_jd(v: dict, k: str, state: dict, submit: Submit, left: Any, right: Any) -> None:
     with left:
-        st.markdown("**你提供的需求**")
-        ui.show(f'<blockquote class="q" style="white-space:pre-line">{ui.esc(state["raw_request"])}</blockquote>')
-        st.markdown("**AI 目前整理出的職缺草稿**")
-        ui.show(ui.jd_summary(state["artifacts"][JD]))
+        lines = "".join(f"<p>{ui.esc(x)}</p>" for x in state["raw_request"].splitlines() if x.strip())
+        ui.show(f'<h4 class="sec"><i>1</i>你提供的需求</h4><div class="req">{lines}</div>')
+        ui.show('<h4 class="sec"><i>2</i>AI 目前整理出的職缺草稿</h4>' + ui.jd_summary(state["artifacts"][JD]))
     with right:
-        answers = [st.text_input(q, key=f"{k}-{i}", placeholder="輸入你的回答") for i, q in enumerate(v["questions"])]
+        answers, many = [], len(v["questions"]) > 1
+        for i, q in enumerate(v["questions"]):
+            prefill(f"{k}-{i}", demo_answer(q))
+            ui.show(f'<div class="ask"><span>✦ AI 的問題{f" {i + 1}" if many else ""}</span><p>{ui.esc(q)}</p></div>')
+            answers.append(st.text_input(q, key=f"{k}-{i}", placeholder="輸入你的回答", label_visibility="collapsed"))
         todo = [f"第 {i} 題" for i, a in enumerate(answers, 1) if not a.strip()]
         finish(k, "送出回答", todo, lambda: submit({"answers": answers}))
 
@@ -160,7 +190,9 @@ def form_gate_screening(v: dict, k: str, state: dict, submit: Submit, left: Any,
     out, todo = {}, []
     with right:
         for cid in v["reports"]:
-            choice = st.radio(f"{cid}：要邀請面試嗎？", ["邀請面試", "不邀請"], index=None, horizontal=True, key=f"{k}-{cid}")
+            prefill(f"{k}-{cid}", "邀請面試" if cid in ("C01", "C02") else "不邀請")
+            with must(k, f"{k}-{cid}"):
+                choice = st.radio(f"{cid}：要邀請面試嗎？", ["邀請面試", "不邀請"], index=None, horizontal=True, key=f"{k}-{cid}")
             reason = reason_input(f"{cid} 的理由", f"{k}-{cid}-r", "必要技能都有佐證")
             out[cid] = {"interview": None if choice is None else choice == "邀請面試", "reason": reason}
             todo += [f"{cid} 是否邀請"] * (choice is None) + [f"{cid} 的理由"] * (not reason.strip())
@@ -207,6 +239,7 @@ def form_interview(v: dict, k: str, state: dict, submit: Submit, left: Any, righ
                 format_func={True: "有", False: "未參加或退出"}.get,
             )
             if came[cid]:
+                prefill(f"{k}-{cid}-c", True)
                 consent = st.checkbox(f"{cid} 已知道 AI 的用途，並同意錄音與整理", key=f"{k}-{cid}-c")
                 out[cid] = {"consent": consent}
                 todo += [f"{cid} 的同意確認"] * (not consent)
@@ -226,7 +259,7 @@ def form_interview(v: dict, k: str, state: dict, submit: Submit, left: Any, righ
                 with st.expander("面試題目"):
                     st.download_button(
                         "下載題本（可列印）", docs.interview_kit(cid, plan, jd), f"{state['case_id']}-{cid}-interview.html", "text/html",
-                        icon=":material/print:", on_click="ignore", key=f"{k}-{cid}-kit", help="含題目、追問、評分標準與筆記欄",
+                        icon=":material/print:", on_click="ignore", key=f"{k}-{cid}-kit",
                     )
                     ui.show("".join(ui.question(q, names) for q in plan["questions"]))
                 default = demo.transcripts().get(cid, "") if demo else ""
@@ -274,6 +307,15 @@ def form_gate_record(v: dict, k: str, state: dict, submit: Submit, left: Any, ri
     gaps = v.get("coverage", {})
     out, todo = {}, []
     with left:
+        # 這一步只列出需要確認的人；說明其他候選人為什麼沒出現，避免以為漏掉
+        shown = list(v["records"])
+        met = interviewees(state)
+        auto = [c for c in met if c not in shown]
+        skipped = [c for c in sorted(state.get("resumes", {})) if c not in met]
+        why = [f"{'、'.join(auto)} 的逐字稿沒有疑慮、職能也都問到，已自動確認"] if auto else []
+        why += [f"{'、'.join(skipped)} 沒有進入面試"] if skipped else []
+        if why:
+            ui.show(f'<p class="ov-empty">這一步只列出需要你確認的候選人（{"、".join(shown)}）。{"；".join(why)}。</p>')
         for tab, (cid, rec) in zip(st.tabs([f"{c} 的逐字稿" for c in v["records"]]), v["records"].items()):
             with tab:
                 if cid in gaps:
@@ -283,13 +325,14 @@ def form_gate_record(v: dict, k: str, state: dict, submit: Submit, left: Any, ri
                         + (f'題庫中沒問到的題目：{ui.esc("、".join(gaps[cid]["unasked"]))}。' if gaps[cid]["unasked"] else "")
                         + "</div>"
                     )
-                st.caption("橘框是需要你確認的段落。")
+                st.caption("黃框是需要你確認的段落。")
                 ui.show(ui.chat(rec))
     with right:
         for cid, rec in v["records"].items():
             out[cid] = {}
             if cid in gaps:
                 missed = "、".join(names[x] for x in gaps[cid]["uncovered"])
+                prefill(f"{k}-{cid}-cov", "continue")
                 plan = st.radio(
                     f"{cid}：「{missed}」沒有問到，要怎麼處理？", ["continue", "add"], index=None, key=f"{k}-{cid}-cov",
                     format_func={"continue": "照目前的內容繼續，這些職能不評分", "add": "已經補問，補上逐字稿"}.get,
@@ -315,13 +358,16 @@ def form_gate_record(v: dict, k: str, state: dict, submit: Submit, left: Any, ri
                 st.markdown(f"**{name}**")
                 ui.show(ui.quote(t["text"]) + f'<p class="mute">原因：{ui.esc("、".join(reasons[t["id"]]))}</p>')
                 labels = {**options, "confirm": "與工作有關，保留", "unusable": "不採用，候選人對這題的回答也不列入評分"} if t["id"] in asked else options
-                action = st.radio("這句話怎麼處理？", list(options), format_func=labels.get, index=None, key=f"{key}-a")
+                prefill(f"{key}-a", "confirm")
+                with must(k, f"{key}-a"):
+                    action = st.radio("這句話怎麼處理？", list(options), format_func=labels.get, index=None, key=f"{key}-a")
                 a = {"action": action, "text": None}
                 todo += [f"{name}的處理方式"] * (action is None)
                 if action == "correct":
                     a["text"] = st.text_area("更正後的內容", t["text"], key=f"{key}-t")
                     todo += [f"{name}的更正內容"] * (not a["text"].strip())
                 if t["speaker"] == "unknown" and action != "unusable":
+                    prefill(f"{key}-s", "candidate")
                     a["speaker"] = st.radio("這句是誰說的？", ["interviewer", "candidate"], format_func=ui.SPEAKER.get, index=None, horizontal=True, key=f"{key}-s")
                     todo += [f"{name}的發言者"] * (a["speaker"] is None)
                 out[cid][t["id"]] = a
@@ -338,8 +384,8 @@ def form_gate_evaluation(v: dict, k: str, state: dict, submit: Submit, left: Any
             st.session_state.setdefault("_fill", {})[f"{k}-blind"] = False  # 示範時間有限，快填會略過獨立評分
         blind = st.toggle(
             "先自己評分，再看 AI 的分數", key=f"{k}-blind", disabled=own is not None,
-            help="先看到 AI 的分數，容易不自覺跟著給分，所以預設先由你評分。系統會記錄兩者的差距，不會用來更改分數。",
         )
+        st.caption("先看到 AI 的分數容易跟著給分，所以預設先由你評分；系統會記錄兩者的差距。")
     hidden = blind and own is None
     with left:
         # 有合規疑慮的人排在最前面打開：疑慮要先看，不能等看完分數才發現
@@ -347,7 +393,7 @@ def form_gate_evaluation(v: dict, k: str, state: dict, submit: Submit, left: Any
         for tab, (cid, ev) in zip(st.tabs([f"{c} 的評估" for c in v["evaluations"]], default=first), v["evaluations"].items()):
             with tab:
                 if hidden:
-                    ui.show('<div class="alert note">AI 的分數和評語已隱藏。請依候選人的原句，在右邊填寫你的評分。</div>' + ui.evaluation(ev, jd, v["records"][cid], blind=True))
+                    ui.show('<div class="alert note">AI 的分數和評語已隱藏。請依候選人的原句，在右邊填寫你的評分；鎖定你的評分後，就會顯示 AI 的分數和能力雷達圖。</div>' + ui.evaluation(ev, jd, v["records"][cid], blind=True))
                 else:
                     if own:
                         ui.show("<h4>你和 AI 的評分</h4>" + ui.own_vs_ai(own[cid], ev, jd) + '<div style="height:18px"></div>')
@@ -396,10 +442,12 @@ def form_gate_evaluation(v: dict, k: str, state: dict, submit: Submit, left: Any
                 again: set[str] = set()
                 for i, c in enumerate(ev.get("concerns", []), 1):
                     name = f"{cid} 合規疑慮 {i}"
-                    status = st.radio(f"{name}（{c['turn_id']}）怎麼處理？", list(ui.CONCERN), format_func=ui.CONCERN.get, index=None, key=f"{k}-{cid}-n{i}")
+                    prefill(f"{k}-{cid}-n{i}", "confirmed")
+                    with must(k, f"{k}-{cid}-n{i}"):
+                        status = st.radio(f"{name}（{ui.turn_label(c['turn_id'])}）怎麼處理？", list(ui.CONCERN), format_func=ui.CONCERN.get, index=None, key=f"{k}-{cid}-n{i}")
                     note = reason_input(f"{name} 的說明", f"{k}-{cid}-n{i}-r", "已向候選人追問，確認確實如此")
                     handled.append({"status": status, "note": note})
-                    todo += [f"{name}的處理結果"] * (status is None) + [f"{name}的說明"] * (not note.strip())
+                    todo += [f"在上方「{name}」選一個處理結果"] * (status is None) + [f"{name} 的說明"] * (not note.strip())
                     if status == "confirmed":
                         again |= set(linked.get(i - 1, []))
                 # 有疑慮的那段話同時替某項職能加分時，那個分數要重新看過
@@ -407,6 +455,7 @@ def form_gate_evaluation(v: dict, k: str, state: dict, submit: Submit, left: Any
                 for x in (x for x in ev["scores"] if x["competency_id"] in again - changed):
                     comp, now = x["competency_id"], x["score"]
                     st.warning(f"{cid}「{names[comp]}」目前 {now} 分，引用的正是你確認有疑慮的那段話。請選「我要調整」修改分數，或確認維持。")
+                    prefill(f"{k}-{cid}-{comp}-keep", True)
                     if st.checkbox(f"我重新看過，{cid}「{names[comp]}」維持 {now} 分", key=f"{k}-{cid}-{comp}-keep"):
                         kept.append(comp)
                     else:
@@ -430,10 +479,14 @@ def form_gate_final(v: dict, k: str, state: dict, submit: Submit, left: Any, rig
         st.caption(v["report"]["disclaimer"] + "AI 重複評分時總分可能相差約 1 分，差距小於 1 分時請回到證據比較。")
     out, todo = {}, []
     with right:
+        best = {r["candidate_id"]: (r["weighted_score"] or 0) >= 4 and bool(r["suggested_order"]) for r in v["report"]["ranking"]}
         for cid in v["evaluations"]:
-            d = st.radio(f"{cid}：最後的決定", list(ui.DECISION), format_func=ui.DECISION.get, index=None, horizontal=True, key=f"{k}-{cid}")
+            prefill(f"{k}-{cid}", "hire" if best.get(cid) else "hold")
+            with must(k, f"{k}-{cid}"):
+                d = st.radio(f"{cid}：最後的決定", list(ui.DECISION), format_func=ui.DECISION.get, index=None, horizontal=True, key=f"{k}-{cid}")
             out[cid] = {"decision": d, "reason": reason_input(f"{cid} 的理由", f"{k}-{cid}-r", "有具體成果佐證")}
             if d == "hire" and any(c["status"] == "confirmed" for c in v["evaluations"][cid].get("concerns", [])):
+                prefill(f"{k}-{cid}-ack", True)
                 out[cid]["acknowledged"] = st.checkbox(f"我知道 {cid} 有已確認的合規疑慮，仍決定錄用", key=f"{k}-{cid}-ack")
                 todo += [f"{cid} 的疑慮知悉"] * (not out[cid]["acknowledged"])
             todo += [f"{cid} 的決定"] * (d is None) + [f"{cid} 的理由"] * (not out[cid]["reason"].strip())
@@ -456,6 +509,7 @@ def form_escalation(v: dict, k: str, state: dict, submit: Submit, left: Any, rig
                 with st.expander("目前草稿"):
                     st.json(info["draft"])
         with right:
+            prefill(f"{k}-{unit}", "accept" if "accept" in options else "withdraw")
             action = st.radio(f"{name}：要怎麼處理？", list(options), format_func=options.get, index=None, key=f"{k}-{unit}")
             reason = reason_input(f"{name}的理由，或給 AI 的補充說明", f"{k}-{unit}-r")
             out[unit] = {"action": action, "reason": reason}
@@ -496,7 +550,7 @@ GATES = {
         form_interview,
     ),
     "gate_record": Gate(
-        4, "確認面試紀錄", "橘框段落和它的前後文，以及有沒有職能沒問到", "逐句選擇保留、更正或不採用；沒問到的可以補問", "AI 根據確認後的內容整理證據與評分",
+        4, "確認面試紀錄", "黃框段落和它的前後文，以及有沒有職能沒問到", "逐句選擇保留、更正或不採用；沒問到的可以補問", "AI 根據確認後的內容整理證據與評分",
         form_gate_record, 4,
     ),
     "gate_evaluation": Gate(

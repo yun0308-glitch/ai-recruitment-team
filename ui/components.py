@@ -1,11 +1,12 @@
 """可重用的畫面元件：把資料轉成 HTML 字串。
 
-配色只有一個規則：AI 產出用藍色、需要人決定的用橘色。
+配色：AI 產出與需要你決定的區塊用藍色，值得留意的用黃色（實際色票見 theme.py）。
 所有來自履歷、逐字稿與 LLM 的文字都經過 esc()，不會被當成標記執行。
 """
 from __future__ import annotations
 
 import html
+import re
 from datetime import datetime
 from typing import Any
 
@@ -155,7 +156,9 @@ def show(body: str) -> None:
 
 
 def use_style() -> None:
-    st.html(f"<style>{CSS}{APP_CSS}</style>")
+    from .theme import css  # 視覺設計放在 theme.py，覆寫在原本樣式之後
+
+    st.html(f"<style>{CSS}{APP_CSS}{css()}</style>")
 
 
 def tag(text: str, kind: str = "") -> str:
@@ -168,9 +171,9 @@ def when(ts: str, fmt: str = "%m/%d %H:%M") -> str:
 
 def steps(current: int) -> str:
     out = []
-    for i, (name, _, human) in enumerate(STAGES):
+    for i, (name, _, _) in enumerate(STAGES):
         state = "done" if i < current else "now" if i == current else ""
-        label = "已完成" if i < current else f"現在：{human}" if i == current else "尚未開始"
+        label = "已完成" if i < current else "進行中" if i == current else "尚未開始"
         out.append(f'<div class="step {state}"><b>{i + 1}. {name}</b><span class="h">{label}</span></div>')
     return f'<div class="steps">{"".join(out)}</div>'
 
@@ -186,14 +189,15 @@ def turn(who: str, title: str, text: str, kind: str = "") -> str:
 
 
 def guide(where: str, title: str, look: str, do: str, after: str) -> str:
-    """目前這一步的說明：在哪、看什麼、做什麼、送出後會怎樣。"""
+    """目前這一步的說明：左邊是步驟與標題，右邊一排 ①②③ 說明看什麼、做什麼、送出後會怎樣。"""
     items = "".join(
-        f"<div><b>{h}</b>{esc(t)}</div>"
-        for h, t in (
-            ('先看<span class="side">左邊</span>', look), ('再到<span class="side">右邊</span>橘框決定', do), ("送出後", after),
-        )
+        f"<li><b><i>{n}</i>{h}</b><span>{esc(t)}</span></li>"
+        for n, h, t in (("1", "先看左邊", look), ("2", "在右邊「你的決定」選擇", do), ("3", "送出後", after))
     )
-    return f'<div class="turn"><div class="who">{esc(where)}</div><h2>{esc(title)}</h2><div class="how">{items}</div></div>'
+    return (
+        f'<div class="turn guide"><div class="ghead"><div class="who">{esc(where)}</div><h2>{esc(title)}</h2></div>'
+        f'<ol class="gsteps">{items}</ol></div>'
+    )
 
 
 def done_note(text: str) -> str:
@@ -253,6 +257,17 @@ def quote(text: str, source: str = "") -> str:
     return f'<blockquote class="q">「{esc(text.strip().removeprefix("- "))}」{src}</blockquote>'
 
 
+def turn_label(turn_id: str | None) -> str:
+    """逐字稿編號 T4 → 第 4 句（T 是 turn，第幾句發言）；其他格式原樣顯示。"""
+    m = re.fullmatch(r"T(\d+)", str(turn_id or ""))
+    return f"第 {m.group(1)} 句" if m else str(turn_id or "")
+
+
+def plain_turns(text: str) -> str:
+    """AI 寫的說明裡出現的 T10 這類編號，也換成「第 10 句」。"""
+    return re.sub(r"\bT(\d+)\b", r"第 \1 句", text)
+
+
 def context(turn_id: str | None, text: str, rec: dict[str, Any] | None) -> str:
     """展開後看到面試官問了什麼、候選人完整怎麼回答，避免只憑一句話下判斷。"""
     if not rec or not turn_id:
@@ -270,7 +285,7 @@ def context(turn_id: str | None, text: str, rec: dict[str, Any] | None) -> str:
         a, b = t["text"].split(text, 1)
         return f"{esc(a)}<mark>{esc(text)}</mark>{esc(b)}"
 
-    said = "".join(f'<div class="said"><b>{SPEAKER[t["speaker"]]}・{esc(t["id"])}</b>{body(t)}</div>' for t in turns if t["id"] in near)
+    said = "".join(f'<div class="said"><b>{SPEAKER[t["speaker"]]}・{esc(turn_label(t["id"]))}</b>{body(t)}</div>' for t in turns if t["id"] in near)
     return f'<details class="ctx"><summary>看前後文</summary>{said}</details>'
 
 
@@ -290,15 +305,18 @@ def status_tag(status: str) -> str:
 
 # ── 各種產出 ──────────────────────────────────────────────────────────
 def jd_summary(jd: dict[str, Any]) -> str:
-    years = f"{jd['min_years']:g} 年以上" if jd["min_years"] is not None else "未指定"
-    rows = [
-        [esc(s["name"]), tag(label, kind), f'<span class="mute">{esc(s["source_quote"])}</span>']
-        for label, kind, key in (("必要", "ai", "required_skills"), ("加分", "", "preferred_skills"))
-        for s in jd[key]
-    ]
+    years = f"{jd['min_years']:g} 年以上" if jd["min_years"] is not None else tag("未指定", "man")
+    rows, last = [], None
+    for label, kind, key in (("必要", "ai", "required_skills"), ("加分", "", "preferred_skills")):
+        for s in jd[key]:
+            # 多項技能出自同一句時，只在第一次完整列出，後面寫「同上」，避免整欄重複
+            same = s["source_quote"] == last
+            quote_cell = '<span class="mute">同上</span>' if same else f'<span class="mute">{esc(s["source_quote"])}</span>'
+            rows.append([esc(s["name"]), tag(label, kind), quote_cell])
+            last = s["source_quote"]
     warn = "".join(f'<div class="alert note">{esc(w)}</div>' for w in jd["warnings"])
     return (
-        f"{warn}<p>{esc(jd['summary'])}</p><p style='margin:8px 0 14px'><b>最低年資</b>　{years}</p>"
+        f'{warn}<dl class="jd-meta"><dt>職缺摘要</dt><dd>{esc(jd["summary"])}</dd><dt>最低年資</dt><dd>{years}</dd></dl>'
         + table(["技能", "條件", "HR 原句"], rows)
     )
 
@@ -324,13 +342,23 @@ def skill_matrix(reports: dict[str, dict[str, Any]]) -> str:
 
 
 def screening(r: dict[str, Any]) -> str:
+    """履歷分析：優勢（附履歷原句）與缺口兩張並排卡片。"""
     flags = "".join(f'<div class="alert"><b>安全標記</b>　{esc(f)}</div>' for f in r["security_flags"])
-    strong = "".join(f"<li>{esc(s['text'])}{quote(s['evidence_quote'])}</li>" for s in r["strengths"])
-    strong = f"<ul>{strong}</ul>" if strong else '<p class="mute">沒有可佐證的項目</p>'
-    return (
-        f"{flags}<div class='two'><div><h4>優勢</h4>{strong}</div>"
-        f"<div><h4>缺口與待確認</h4>{bullets(r['gaps'] + r['missing_info'], '沒有待確認事項')}</div></div>"
+    good = "".join(
+        f'<li><p>{esc(s["text"])}</p>'
+        + (f'<span class="qt">「{esc(s["evidence_quote"].strip().lstrip("•·・-*▪ ").strip())}」</span>' if s["evidence_quote"] else "")
+        + "</li>"
+        for s in r["strengths"]
     )
+    gaps = "".join(f"<li><p>{esc(g)}</p></li>" for g in r["gaps"] + r["missing_info"])
+
+    def col(kind: str, icon: str, title: str, items: str, n: int, empty: str) -> str:
+        body = f'<ul class="scr-list">{items}</ul>' if items else f'<p class="mute">{empty}</p>'
+        return f'<section class="scr-col {kind}"><header><span class="ico">{icon}</span>{title}<em>{n}</em></header>{body}</section>'
+
+    return flags + '<div class="scr">' + col("good", "✓", "優勢", good, len(r["strengths"]), "沒有可佐證的項目") + col(
+        "gap", "!", "缺口與待確認", gaps, len(r["gaps"]) + len(r["missing_info"]), "沒有待確認事項"
+    ) + "</div>"
 
 
 def skill_evidence(r: dict[str, Any]) -> str:
@@ -357,7 +385,7 @@ def chat(rec: dict[str, Any], confirmed: bool = False) -> str:
     out = []
     for t in rec["turns"]:
         skip = t["id"] in rec["unusable_turn_ids"]
-        meta = [t["id"], SPEAKER[t["speaker"]], *([where[t["id"]]] if t["id"] in where else [])]
+        meta = [turn_label(t["id"]), SPEAKER[t["speaker"]], *([where[t["id"]]] if t["id"] in where else [])]
         why = "不採用" if skip else "、".join(doubts.get(t["id"], []))
         if why and confirmed and not skip:
             meta, why = [*meta, "已由面試官確認"], ""
@@ -379,7 +407,7 @@ def concerns(ev: dict[str, Any], rec: dict[str, Any] | None = None) -> str:
     cards = "".join(
         f'<div class="alert concern"><b>合規疑慮 {i}</b>　'
         + (tag(CONCERN[c["status"]], "man" if c["status"] == "confirmed" else "") if c["status"] else "")
-        + quote(c["quote"], f"面試 {c['turn_id']}") + context(c["turn_id"], c["quote"], rec)
+        + quote(c["quote"], f"面試{turn_label(c['turn_id'])}") + context(c["turn_id"], c["quote"], rec)
         + f'<div class="note"><b>為什麼要留意</b>　{esc(c["reason"])}</div><div class="note"><b>可以追問</b>　{esc(c["follow_up"])}</div>'
         + (f'<div class="note"><b>處理說明</b>　{esc(c["note"])}</div>' if c["note"] else "")
         + "</div>"
@@ -397,22 +425,31 @@ def concern_row(evs: dict[str, dict[str, Any]]) -> list[str]:
 
 
 def evaluation(ev: dict[str, Any], jd: dict[str, Any], rec: dict[str, Any] | None = None, blind: bool = False) -> str:
-    """每項先呈現證據、再呈現分數，降低只看分數下判斷的風險。blind：只給證據，不顯示 AI 的分數與評語。"""
+    """每項職能一張精簡卡片：先原句、再優勢與缺口、最後分數。blind：只給證據，不顯示 AI 的分數與評語。"""
     names = {c["id"]: c["name"] for c in jd["competencies"]}
     marks = concern_marks(ev)
     out = []
     for s in ev["scores"]:
-        quotes = "".join(quote(e["quote"], f"面試 {e['turn_id']}" if e["turn_id"] else "履歷") + context(e["turn_id"], e["quote"], rec) for e in s["evidence"])
-        notes = [(k, s[f]) for k, f in (("優勢", "strengths"), ("缺口", "gaps"), ("不確定處", "uncertainty")) if s[f]]
-        if blind:
-            out.append(f'<div class="comp"><header><b>{esc(names[s["competency_id"]])}</b></header>{quotes or "<p class=mute>沒有找到相關的回答</p>"}</div>')
-            continue
-        out.append(
-            f'<div class="comp"><header><b>{esc(names[s["competency_id"]])}</b></header>{quotes}'
-            + "".join(f'<div class="note"><b>{k}</b>　{esc(v)}</div>' for k, v in notes)
-            + f'<div class="tags" style="margin-top:8px;align-items:center">{score(s["score"])}{runs_note(s.get("runs") or [])}'
-            + (tag(marks[s["competency_id"]], "bad") if s["competency_id"] in marks else "") + "</div></div>"
+        quotes = "".join(
+            f'<li><span class="qt">「{esc(e["quote"].strip().removeprefix("- "))}」</span>'
+            f'<div class="meta"><span>{"面試" + esc(turn_label(e["turn_id"])) if e["turn_id"] else "履歷"}</span>{context(e["turn_id"], e["quote"], rec)}</div></li>'
+            for e in s["evidence"]
         )
+        n = len(s["evidence"])
+        head = f'<header><b>{esc(names[s["competency_id"]])}</b><span class="cnt">{n} 則原句</span></header>'
+        body = f'<ul class="evq">{quotes}</ul>' if quotes else '<p class="mute">沒有找到相關的回答</p>'
+        if blind:
+            out.append(f'<section class="evc">{head}{body}</section>')
+            continue
+        notes = "".join(
+            f'<div class="evn"><span class="k {cls}">{k}</span><p>{esc(plain_turns(s[f]))}</p></div>'
+            for k, f, cls in (("優勢", "strengths", "good"), ("缺口", "gaps", "gap"), ("不確定處", "uncertainty", "")) if s[f]
+        )
+        foot = (
+            f'<footer>{score(s["score"])}<span class="runs">{runs_note(s.get("runs") or [])}'
+            + (tag(marks[s["competency_id"]], "bad") if s["competency_id"] in marks else "") + "</span></footer>"
+        )
+        out.append(f'<section class="evc">{head}{body}{notes}{foot}</section>')
     return concerns(ev, rec) + "".join(out)
 
 
@@ -463,6 +500,28 @@ def ranking(report: dict[str, Any], decisions: dict[str, Any] | None = None) -> 
         rows.append(row)
     head = ["候選人", *(["HR 決定"] if decisions else []), "證據涵蓋率", "履歷適配度", "加權分數", "建議順序", "提醒"]
     return table(head, rows)
+
+
+def result_cards(report: dict[str, Any], decisions: dict[str, Any] | None = None) -> str:
+    """畫面用的結果：每位候選人一張卡。左邊是決定與理由，右邊四個靠右對齊的數字；提醒放在最下面一行。"""
+    kinds = {"hire": "ok", "hold": "man", "reject": "bad"}
+    rows = sorted(report["ranking"], key=lambda r: (r["suggested_order"] is None, r["suggested_order"] or 0))
+    out = []
+    for r in rows:
+        cid = r["candidate_id"]
+        d = (decisions or {}).get(cid)
+        who = f'<b class="cid">{esc(cid)}</b>' + (tag(DECISION[d["decision"]], kinds[d["decision"]]) if d else "")
+        why = f'<p class="why">{esc(d["reason"])}</p>' if d and d.get("reason") else ""
+        weighted = f"{r['weighted_score']:.1f}<small> / 5</small>" if r["weighted_score"] is not None else '<span class="na">證據不足</span>'
+        fit_v = '<span class="na">條件不完整</span>' if r["fit_score"] is None else f"約 {round(r['fit_score'], -1):g}"  # 和 fit() 一樣只顯示到十位
+        stats = (
+            ("建議順序", str(r["suggested_order"]) if r["suggested_order"] else '<span class="na">不排序</span>'),
+            ("加權分數", weighted), ("履歷適配度", fit_v), ("證據涵蓋率", f"{r['evidence_coverage']:.0%}"),
+        )
+        nums = "".join(f"<div><dt>{k}</dt><dd>{v}</dd></div>" for k, v in stats)
+        note = f'<p class="note">{esc("；".join(r["notes"]))}</p>' if r["notes"] else ""
+        out.append(f'<article class="res"><div class="res-main"><div class="res-who">{who}{why}</div><dl class="res-m">{nums}</dl></div>{note}</article>')
+    return '<div class="res-list">' + "".join(out) + "</div>"
 
 
 GATE_NAME = {

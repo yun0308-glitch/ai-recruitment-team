@@ -10,7 +10,7 @@ import streamlit as st
 
 from recruitment.a2a_layer.client import fetch_cards
 from recruitment.agents import SPECIALISTS
-from recruitment.config import Settings
+from recruitment.config import ROOT, Settings
 from recruitment.coordinator import JD, interviewees
 from recruitment import drills, story
 from recruitment.demo import SAMPLES, SimulatedReviewer, demo_of, sample_case
@@ -46,6 +46,23 @@ DEMO_FLAG = get_system().settings.var_dir / "demo_mode"  # 存成檔案：重新
 REAL_AI = get_system().settings.llm_provider != "mock"
 DEMO = REAL_AI and DEMO_FLAG.exists()
 system = get_demo_system() if DEMO else get_system()
+
+
+@st.cache_resource
+def seed_demo_cases() -> None:
+    """雲端示範站（Streamlit Community Cloud）每次重開資料都會清空：
+    有 .streamlit/seed-demo 這個標記檔、而且還沒有任何案件時，自動準備兩個停在「檢查 AI 的評分」的示範案件。本機沒有標記檔，不會動作。"""
+    if not (ROOT / ".streamlit" / "seed-demo").exists() or list_cases():
+        return
+    for name in ("engineer", "advisor"):
+        sample, reviewer = SAMPLES[name], SimulatedReviewer(sample=name)
+        case_id = f"{sample.prefix}{uuid.uuid4().hex[:8]}"
+        gate = system.start(case_id, *sample_case(name))
+        while gate and gate["gate"] not in ("gate_evaluation", "escalation"):
+            gate = system.resume(case_id, reviewer.respond(gate))
+
+
+seed_demo_cases()
 
 
 def replay(case_id: str, after: int, title: str = "AI Agent 處理中…") -> None:

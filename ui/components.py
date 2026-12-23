@@ -317,7 +317,7 @@ def jd_summary(jd: dict[str, Any]) -> str:
     warn = "".join(f'<div class="alert note">{esc(w)}</div>' for w in jd["warnings"])
     return (
         f'{warn}<dl class="jd-meta"><dt>職缺摘要</dt><dd>{esc(jd["summary"])}</dd><dt>最低年資</dt><dd>{years}</dd></dl>'
-        + table(["技能", "條件", "HR 原句"], rows)
+        + '<div class="jd-skills">' + table(["技能", "條件", "HR 原句"], rows) + "</div>"
     )
 
 

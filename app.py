@@ -587,13 +587,19 @@ def decision_lines(gate: str, resp: dict[str, Any]) -> list[tuple[str, str, str]
 def review_step(stage: int, state: dict[str, Any]) -> None:
     name, agent, _ = ui.STAGES[stage]
     ui.show(f'<h3 class="rv-title">{stage + 1}. {name}</h3>')
-    ui.show(f'<h4 class="rv-h ai">{"✦ " + agent + " Agent 做了什麼" if agent else "AI 的部分"}</h4>')
-    stage_view(stage, state, "review")
+    with st.container(key="rv-ai"):
+        ui.show(f'<h4 class="rv-h ai">{"✦ " + agent + " Agent 做了什麼" if agent else "AI 的部分"}</h4>')
+        stage_view(stage, state, "review")
     gates = [g for g, info in GATES.items() if info.stage == stage]
     made = [d for d in state.get("decisions", []) if d["gate"] in gates]
-    ui.show('<h4 class="rv-h man">人決定了什麼</h4>')
-    if not made:
-        ui.show('<p class="ov-empty">這一步沒有人工決定。</p>')
+    with st.container(key="rv-man"):
+        ui.show('<h4 class="rv-h man">人決定了什麼</h4>')
+        if not made:
+            ui.show('<p class="ov-empty">這一步沒有人工決定。</p>')
+        decided(made)
+
+
+def decided(made: list[dict[str, Any]]) -> None:
     for d in made:
         rows = "".join(
             f"<tr><td><b>{ui.esc(w)}</b></td><td>{ui.esc(p)}</td><td class='mute'>{ui.esc(r)}</td></tr>" for w, p, r in decision_lines(d["gate"], d["response"])

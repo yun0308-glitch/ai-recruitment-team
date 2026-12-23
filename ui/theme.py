@@ -240,6 +240,10 @@ header[data-testid="stHeader"] button{pointer-events:auto}
 /* 確認視窗：畫面正中央、白底、深灰遮罩；內容靠左，按鈕在右下 */
 [data-testid="stDialog"]{align-items:center!important;background:rgba(15,23,42,.45)!important}
 [data-testid="stDialog"]>div{background:#fff!important;margin:0 auto!important;border-radius:18px!important;box-shadow:0 24px 60px rgba(15,23,42,.28)}
+/* 視窗最高到畫面高度：標題與關閉鈕固定在上方，內容在視窗裡捲動（避免長內容把關閉鈕推出畫面） */
+[data-testid="stDialog"] [role="dialog"]{max-height:calc(100vh - 48px);display:flex;flex-direction:column}
+[data-testid="stDialog"] [role="dialog"]>div:last-child{overflow-y:auto;min-height:0;flex:1 1 auto}
+[data-testid="stDialog"] [role="dialog"]>button[aria-label="Close"]{z-index:2;background:#fff;border-radius:8px}
 [data-testid="stDialog"] .dnote{color:var(--mute);font-size:15px;line-height:1.7;margin:0 0 14px}
 [data-testid="stDialog"] .dnote b{color:var(--bad);font-weight:600;white-space:nowrap}
 [data-testid="stDialog"] .dcase{display:grid;gap:8px;max-height:220px;overflow-y:auto}
@@ -381,7 +385,14 @@ h1{font-size:30px!important;letter-spacing:-.3px}
 .rv-title{font-size:20px!important;margin:0 0 6px!important}
 .ui h4.rv-h{display:inline-flex;font-size:13.5px!important;font-weight:700;border-radius:8px;padding:5px 12px!important;margin:16px 0 8px!important;line-height:1.4}
 .rv-h.ai{background:var(--ai-bg);color:var(--ai-ink)}.rv-h.man{background:var(--man-bg);color:#7c2d12}
-.rv-dec{border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin-bottom:10px}
+.rv-dec{border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin-bottom:10px;background:#fff}
+.st-key-rv-ai,.st-key-rv-man{border-radius:14px;padding:14px 18px 16px!important;gap:10px!important}
+.st-key-rv-ai{border:1px solid #c7d2fe;background:#fafbff}
+.st-key-rv-man{border:1px solid #fde68a;background:#fffdf7;margin-top:6px}
+.ui h4.rv-h{margin:0 0 2px!important}
+.ui .jd-meta{padding:12px 18px!important}
+.jd-skills table{table-layout:fixed;width:100%}
+.jd-skills th:nth-child(1){width:28%}.jd-skills th:nth-child(2){width:88px}
 .rv-dec p{margin:0 0 6px}
 /* 層次：灰底頁面 → 白色卡片 → 白色輸入框＋較深外框，焦點時藍框 */
 [data-testid="stForm"],.st-key-side-card{background:#fff;border:1px solid var(--line)!important;border-radius:14px;box-shadow:0 1px 3px rgba(15,23,42,.05)}

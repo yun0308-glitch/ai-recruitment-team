@@ -509,6 +509,111 @@ def show_demographics(state: dict[str, Any]) -> None:
             st.success("已儲存")
 
 
+def stage_view(stage: int, state: dict[str, Any], key: str) -> None:
+    """某個階段 AI 產出的內容；「所有資料與紀錄」與步驟回顧共用。key 用來區分同一頁上的兩份（圖表需要不同的 key）。"""
+    art = state.get("artifacts", {})
+    jd = art.get(JD)
+    by = lambda kind: {u.split(":")[1]: d for u, d in sorted(art.items()) if u.startswith(kind + ":")}  # noqa: E731
+    if stage == 0:
+        show_jd(jd)
+    elif stage == 1:
+        reports = by("screening")
+        ui.show(ui.skill_matrix(reports))
+        for c, r in reports.items():
+            with st.expander(f"{c} 的分析與履歷原句"):
+                ui.show(ui.screening(r) + ui.skill_evidence(r))
+    elif stage == 2:
+        names = comp_names(state)
+        for tab, d in zip(st.tabs(list(by("plan"))), by("plan").values()):
+            with tab:
+                ui.show("".join(ui.question(q, names) for q in d["questions"]))
+    elif stage == 3:
+        ui.show('<p class="ov-empty">這一步由真人面試，AI 不參與。面試後提供的逐字稿，在下一步「面試紀錄」由 AI 整理。</p>')
+    elif stage == 4:
+        for tab, d in zip(st.tabs(list(by("record"))), by("record").values()):
+            with tab:
+                ui.show(ui.chat(d, confirmed=f"record:{d['candidate_id']}" in state.get("approved", {})))
+    elif stage == 5:
+        evs = by("evaluation")
+        ui.show(ui.score_matrix(evs, jd))
+        for c, ev in evs.items():
+            with st.expander(f"{c} 的證據與評分"):
+                show_evaluation(ev, jd, f"{key}-{c}", art.get(f"record:{c}"))
+    elif stage == 6 and art.get("final:case"):
+        ui.show(ui.result_cards(art["final:case"], final_decisions(state)))
+        st.caption(art["final:case"]["disclaimer"])
+
+
+ACTION = {
+    "approve": "核准", "edit": "修改後核准", "reject": "退回重做", "adjust": "調整分數", "confirm": "內容正確", "correct": "更正內容",
+    "unusable": "不採用", "continue": "照目前內容繼續", "add": "補問", "retry": "再試一次", "withdraw": "退出流程", "accept": "採用草稿",
+}
+
+
+def decision_lines(gate: str, resp: dict[str, Any]) -> list[tuple[str, str, str]]:
+    """把一次人工決定整理成（對象、選擇、理由）的列表。"""
+    resp = {k: v for k, v in resp.items() if not k.startswith("_")}
+    if gate == "clarify_jd":
+        return [("回答", "；".join(resp.get("answers", [])), "")]
+    if gate == "gate_jd":
+        return [("職缺", ACTION.get(resp.get("action"), resp.get("action") or ""), resp.get("reason", ""))]
+    out = []
+    for who, r in resp.items():
+        if not isinstance(r, dict):
+            continue
+        if gate == "gate_screening":
+            out.append((who, "邀請面試" if r.get("interview") else "不邀請", r.get("reason", "")))
+        elif gate == "interview":
+            out.append((who, "未參加或退出" if r.get("withdraw") else "已面試，同意錄音與整理" if r.get("consent") else "已面試", r.get("reason", "")))
+        elif gate == "gate_record":
+            acts = [ACTION.get(v.get("action"), "") for k, v in r.items() if k.startswith("T") and isinstance(v, dict)]
+            cov = r.get("coverage", {}).get("action")
+            picks = [f"{len(acts)} 段疑點：" + "、".join(sorted(set(a for a in acts if a)))] if acts else []
+            picks += [f"沒問到的職能：{ACTION.get(cov, cov)}"] if cov else []
+            out.append((who, "；".join(picks) or "已確認", ""))
+        elif gate == "gate_evaluation":
+            cs = [ui.CONCERN.get(c.get("status"), "") for c in r.get("concerns", [])]
+            tally = "、".join(f"{c} {cs.count(c)} 項" for c in dict.fromkeys(cs))
+            pick = ACTION.get(r.get("action"), r.get("action") or "") + (f"；合規疑慮：{tally}" if cs else "")
+            out.append((who, pick, r.get("reason", "")))
+        elif gate == "gate_final":
+            out.append((who, ui.DECISION.get(r.get("decision"), r.get("decision") or ""), r.get("reason", "")))
+        else:
+            out.append((who, ACTION.get(r.get("action"), r.get("action") or ""), r.get("reason", "")))
+    return out
+
+
+@st.dialog("回顧這一步", width="large")
+def review_step(stage: int, state: dict[str, Any]) -> None:
+    name, agent, _ = ui.STAGES[stage]
+    ui.show(f'<h3 class="rv-title">{stage + 1}. {name}</h3>')
+    ui.show(f'<h4 class="rv-h ai">{"✦ " + agent + " Agent 做了什麼" if agent else "AI 的部分"}</h4>')
+    stage_view(stage, state, "review")
+    gates = [g for g, info in GATES.items() if info.stage == stage]
+    made = [d for d in state.get("decisions", []) if d["gate"] in gates]
+    ui.show('<h4 class="rv-h man">人決定了什麼</h4>')
+    if not made:
+        ui.show('<p class="ov-empty">這一步沒有人工決定。</p>')
+    for d in made:
+        rows = "".join(
+            f"<tr><td><b>{ui.esc(w)}</b></td><td>{ui.esc(p)}</td><td class='mute'>{ui.esc(r)}</td></tr>" for w, p, r in decision_lines(d["gate"], d["response"])
+        )
+        ui.show(
+            f'<div class="rv-dec"><p><b>{ui.esc(GATES[d["gate"]].title)}</b>　<span class="mute">{ui.esc(d.get("reviewer") or "")}（{ui.esc(d.get("role") or "")}）</span></p>'
+            f'<div class="scroll"><table class="t"><thead><tr><th>對象</th><th>決定</th><th>理由</th></tr></thead><tbody>{rows}</tbody></table></div></div>'
+        )
+
+
+def step_bar(current: int, state: dict[str, Any]) -> None:
+    """可以點的步驟列：已完成的步驟點下去，回顧 AI 做了什麼、人決定了什麼。進行中與之後的步驟不能點（避免獨立評分時先看到 AI 的分數）。"""
+    with st.container(key="stepbar", horizontal=True, gap="small"):
+        for i, (name, _, _) in enumerate(ui.STAGES):
+            kind = "done" if i < current else "now" if i == current else "todo"
+            sub = {"done": "已完成・點此回顧", "now": "進行中", "todo": "尚未開始"}[kind]
+            if st.button(f"**{i + 1}. {name}**  \n:small[{sub}]", key=f"stepbtn-{kind}-{i}", disabled=kind != "done", width="stretch", type="tertiary"):
+                review_step(i, state)
+
+
 def show_results(state: dict[str, Any], rows: list[dict[str, Any]], finished: bool) -> None:
     art = state.get("artifacts", {})
     jd = art.get(JD)
@@ -517,35 +622,22 @@ def show_results(state: dict[str, Any], rows: list[dict[str, Any]], finished: bo
         return {u.split(":")[1]: d for u, d in sorted(art.items()) if u.startswith(kind + ":")}
 
     def jd_tab() -> None:
-        show_jd(jd)
+        stage_view(0, state, "tab")
 
     def screening_tab() -> None:
-        reports = by("screening")
-        ui.show(ui.skill_matrix(reports))
-        for c, r in reports.items():
-            with st.expander(f"{c} 的分析與履歷原句"):
-                ui.show(ui.screening(r) + ui.skill_evidence(r))
+        stage_view(1, state, "tab")
 
     def plan_tab() -> None:
-        names = comp_names(state)
-        for tab, d in zip(st.tabs(list(by("plan"))), by("plan").values()):
-            with tab:
-                ui.show("".join(ui.question(q, names) for q in d["questions"]))
+        stage_view(2, state, "tab")
 
     def record_tab() -> None:
-        for tab, d in zip(st.tabs(list(by("record"))), by("record").values()):
-            with tab:
-                ui.show(ui.chat(d, confirmed=f"record:{d['candidate_id']}" in state.get("approved", {})))
+        stage_view(4, state, "tab")
 
     def evaluation_tab() -> None:
         if (system.pending(state["case_id"]) or {}).get("gate") == "gate_evaluation" and scores_hidden(state):
             st.info("你正在獨立評分，鎖定之後才會顯示 AI 的評估。")
             return
-        evs = by("evaluation")
-        ui.show(ui.score_matrix(evs, jd))
-        for c, ev in evs.items():
-            with st.expander(f"{c} 的證據與評分"):
-                show_evaluation(ev, jd, f"result-{c}", art.get(f"record:{c}"))
+        stage_view(5, state, "tab")
 
     def report_tab() -> None:
         done = final_decisions(state)
@@ -623,7 +715,7 @@ def page_case(case_id: str) -> None:
     created = next((c["created_at"] for c in list_cases() if c["case_id"] == case_id), rows[0]["ts"])
     st.caption(f"{ui.when(created)} 建立，{len(state.get('resumes', {}))} 位候選人，{case_id}")
     running = gate is None and busy(case_id)
-    ui.show(ui.steps(busy_stage(state) if running else stage_of(gate)))
+    step_bar(busy_stage(state) if running else stage_of(gate), state)
     if running:
         busy_notice(state)
         return

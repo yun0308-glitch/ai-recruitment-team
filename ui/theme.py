@@ -361,6 +361,28 @@ h1{font-size:30px!important;letter-spacing:-.3px}
 .st-key-sidemode{background:#f8f8f9!important;border:1px solid var(--line);border-radius:10px;padding:12px 14px!important;gap:4px!important}
 .st-key-side-foot [data-testid="stExpander"] details{border:0!important;background:transparent}
 .st-key-side-foot [data-testid="stExpander"] summary{padding:8px 10px!important;font-size:14px;color:#52525b;border-radius:8px}
+/* 可點的步驟列：外觀沿用原本的步驟列（上方色條＋兩行文字），已完成的可以點 */
+.st-key-stepbar{gap:8px!important;margin:2px 0 6px;flex-wrap:nowrap}
+.st-key-stepbar>div{flex:1 1 0;min-width:0}
+.st-key-stepbar .stButton button{display:block;width:100%;text-align:left;padding:14px 6px 6px 0!important;min-height:0;border:0!important;border-radius:0!important;background:transparent!important;position:relative;box-shadow:none!important}
+.st-key-stepbar .stButton button:before{content:"";position:absolute;top:0;left:0;right:0;height:4px;border-radius:3px;background:#d4d4d8}
+.st-key-stepbar .stButton button p{font-size:13.5px;line-height:1.35;margin:0;text-align:left;white-space:normal}
+.st-key-stepbar .stButton button p small,.st-key-stepbar .stButton button p span{font-size:12px!important;font-weight:400}
+.st-key-stepbar [class*="st-key-stepbtn-done-"] button:before{background:var(--ai)}
+.st-key-stepbar [class*="st-key-stepbtn-done-"] button p{color:var(--ink)}
+.st-key-stepbar [class*="st-key-stepbtn-done-"] button p small,.st-key-stepbar [class*="st-key-stepbtn-done-"] button p span{color:var(--ai)!important}
+.st-key-stepbar [class*="st-key-stepbtn-done-"] button:hover p{color:var(--ai)}
+.st-key-stepbar [class*="st-key-stepbtn-done-"] button:hover:before{height:6px;top:-1px}
+.st-key-stepbar [class*="st-key-stepbtn-now-"] button:before{background:#f59e0b;height:6px;top:-1px;box-shadow:0 0 0 3px rgba(245,158,11,.18)}
+.st-key-stepbar [class*="st-key-stepbtn-now-"] button p{color:#92400e!important}
+.st-key-stepbar [class*="st-key-stepbtn-todo-"] button p{color:#71717a!important}
+.st-key-stepbar button:disabled{opacity:1!important;cursor:default}
+/* 回顧視窗 */
+.rv-title{font-size:20px!important;margin:0 0 6px!important}
+.ui h4.rv-h{display:inline-flex;font-size:13.5px!important;font-weight:700;border-radius:8px;padding:5px 12px!important;margin:16px 0 8px!important;line-height:1.4}
+.rv-h.ai{background:var(--ai-bg);color:var(--ai-ink)}.rv-h.man{background:var(--man-bg);color:#7c2d12}
+.rv-dec{border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin-bottom:10px}
+.rv-dec p{margin:0 0 6px}
 /* 層次：灰底頁面 → 白色卡片 → 白色輸入框＋較深外框，焦點時藍框 */
 [data-testid="stForm"],.st-key-side-card{background:#fff;border:1px solid var(--line)!important;border-radius:14px;box-shadow:0 1px 3px rgba(15,23,42,.05)}
 .st-key-side-card{padding:calc(1rem + 2px) 24px!important;height:100%}

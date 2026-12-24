@@ -93,9 +93,13 @@ def agent_cards(url: str) -> dict[str, Any]:
     return fetch_cards(url)
 
 
-def go(page: str, case_id: str | None = None) -> None:
-    """頁面記在網址上，重新整理後仍停在原處。"""
+def nav(page: str, case_id: str | None = None) -> None:
+    """頁面記在網址上，重新整理後仍停在原處。當按鈕的 on_click 用：點一下只重跑一次，雲端示範站反應較快。"""
     st.query_params.from_dict({"page": page, **({"case": case_id} if case_id else {})})
+
+
+def go(page: str, case_id: str | None = None) -> None:
+    nav(page, case_id)
     st.rerun()
 
 
@@ -171,8 +175,7 @@ def page_home() -> None:
             info, button = st.columns([8, 2], vertical_alignment="center")
             with info:
                 ui.show(f'<b>{ui.esc(names[r["case_id"]])}　{ui.esc(r["candidate_id"])}</b><div class="mute">{ui.when(r["created_at"])} 收到，{ui.esc(r["case_id"])}</div>')
-            if button.button("前往回覆", key=f"ask-{r['id']}", width="stretch"):
-                go("case", r["case_id"])
+            button.button("前往回覆", key=f"ask-{r['id']}", width="stretch", on_click=nav, args=("case", r["case_id"]))
     if notes := [n for n in list_notifications() if n["case_id"] in names]:
         with st.expander(f"系統通知（最近 {len(notes)} 則）"):
             ui.show(ui.table(["時間", "案件", "內容"], [[ui.when(n["created_at"]), ui.esc(names[n["case_id"]]), ui.esc(n["message"])] for n in notes]))
@@ -207,8 +210,8 @@ def case_row(c: dict[str, Any], tags: str, action: str) -> None:
         with progress:
             done = busy_stage(c["state"]) if c.get("busy") else stage_of(c["gate"])
             ui.show(f'<div class="tags">{tags}</div>{ui.mini_steps(done)}<div class="mute">已完成 {done} / {len(ui.STAGES)} 個階段</div>')
-        if button.button(action, key=f"open-{c['case_id']}", width="stretch"):
-            go("case" if c["gate"] or c.get("busy") else "summary", c["case_id"])  # 已結束的案件先看摘要
+        # 已結束的案件先看摘要
+        button.button(action, key=f"open-{c['case_id']}", width="stretch", on_click=nav, args=("case" if c["gate"] or c.get("busy") else "summary", c["case_id"]))
         with remove:
             if c.get("busy"):  # AI 還在處理時刪除，背景的流程會寫到已刪除的案件
                 st.button("刪除", icon=":material/delete:", disabled=True, key=f"del-busy-{c['case_id']}", help="AI 處理完才能刪除")
@@ -1012,14 +1015,10 @@ ui.show(theme.topbar(_crumb, _mode))
 with st.sidebar:
     with st.container(key="side-nav"):
         ui.show('<p class="nav-h">工作區</p>')
-        if st.button("招募案總覽", icon=":material/dashboard:", width="stretch", type="secondary" if page == "home" else "tertiary"):
-            go("home")
-        if st.button("建立招募案", icon=":material/add:", width="stretch", type="secondary" if page in ("new", "demo") else "tertiary"):
-            go("new")
-        if st.button("監督紀錄", icon=":material/fact_check:", width="stretch", type="secondary" if page == "oversight" else "tertiary"):
-            go("oversight")
-        if st.button("控制測試", icon=":material/science:", width="stretch", type="secondary" if page == "drills" else "tertiary"):
-            go("drills")
+        st.button("招募案總覽", icon=":material/dashboard:", width="stretch", type="secondary" if page == "home" else "tertiary", on_click=nav, args=("home",))
+        st.button("建立招募案", icon=":material/add:", width="stretch", type="secondary" if page in ("new", "demo") else "tertiary", on_click=nav, args=("new",))
+        st.button("監督紀錄", icon=":material/fact_check:", width="stretch", type="secondary" if page == "oversight" else "tertiary", on_click=nav, args=("oversight",))
+        st.button("控制測試", icon=":material/science:", width="stretch", type="secondary" if page == "drills" else "tertiary", on_click=nav, args=("drills",))
     recent = list_cases()[:6]
     if recent:
         with st.container(key="side-recent"):
@@ -1032,12 +1031,11 @@ with st.sidebar:
                 name = name if len(name) <= 9 else name[:8] + "…"
                 kind = "wait" if step else "busy" if working else "done"  # 圖示顏色：待處理黃、處理中藍、已結束綠
                 # 兩行固定格式：職缺名稱／灰色小字的建立時間與編號末四碼
-                if st.button(
+                st.button(
                     f"{name}  \n:gray[:small[{ui.when(c['created_at'])}・{c['case_id'][-4:]}]]", key=f"nav-{kind}-{c['case_id']}",
                     icon=":material/pending_actions:" if step else ":material/hourglass_top:" if working else ":material/check_circle:",
-                    width="stretch", type="secondary" if current else "tertiary",
-                ):
-                    go("case", c["case_id"])
+                    width="stretch", type="secondary" if current else "tertiary", on_click=nav, args=("case", c["case_id"]),
+                )
     with st.container(key="side-foot"):
         s = system.settings
         online = len(agent_cards(s.a2a_base_url)) if s.agent_backend == "a2a" else 0

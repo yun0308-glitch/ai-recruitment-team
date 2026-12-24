@@ -192,6 +192,11 @@ header[data-testid="stHeader"]{background:transparent;height:64px;z-index:999991
 header[data-testid="stHeader"] button{pointer-events:auto}
 [data-testid="stToolbarActions"],[data-testid="stMainMenu"],[data-testid="stAppDeployButton"],[data-testid="stDecoration"],[data-testid="stStatusWidget"]{display:none!important}
 [data-testid="stToolbar"]{background:transparent}
+/* 載入中：頂端一條藍色進度條，讓使用者知道點了有反應（雲端免費主機較慢）；0.15 秒內完成就不出現，避免閃爍 */
+.stApp[data-test-script-state="running"]::before{content:"";position:fixed;top:0;left:0;height:3px;width:40%;z-index:1000002;
+  background:linear-gradient(90deg,transparent,var(--ai,#2563eb),transparent);opacity:0;animation:loadbar 1.1s .15s ease-in-out infinite}
+@keyframes loadbar{0%{left:-40%;opacity:1}100%{left:100%;opacity:1}}
+.stApp[data-test-script-state="running"] [data-testid="stSidebar"] button{cursor:progress}
 /* 側欄開關：傳統的三條線（☰），固定在頂部列最左邊，收合與展開都在同一個位置 */
 [data-testid="stExpandSidebarButton"],[data-testid="stSidebarCollapseButton"] button{position:fixed!important;left:14px;top:14px;z-index:1000001;width:36px;height:36px;display:flex!important;align-items:center;justify-content:center;background:transparent;border:0;border-radius:8px}
 [data-testid="stExpandSidebarButton"]:hover,[data-testid="stSidebarCollapseButton"] button:hover{background:var(--soft)}
